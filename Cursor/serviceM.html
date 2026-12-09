@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en" class="sm-fullpage">
 
@@ -9622,7 +9621,18 @@ ${USER_CONTEXT.userName}`
         }
 
 
+        function smDropEventsStyleLeak() {
+            var etaHost = document.getElementById('eta-view');
+            if (etaHost) etaHost.querySelectorAll('style').forEach(function (node) { node.remove(); });
+            document.querySelectorAll('style').forEach(function (node) {
+                if (node.id === 'etaScopedStyles') { node.remove(); return; }
+                var text = node.textContent || '';
+                if (text.indexOf('.lm-tile{') !== -1 && text.indexOf('#eta-view .lm-tile') === -1) node.remove();
+            });
+        }
+
         function switchDashboardSection(sectionId) {
+            if (sectionId !== 'eta-view') smDropEventsStyleLeak();
             if (typeof smNormalizeContentSections === 'function') smNormalizeContentSections();
             if (sectionId === 'cs-view') sectionId = 'customerServiceView';
             // Track page view
@@ -12677,7 +12687,7 @@ else if (sectionId === 'portalAnalyticsView') {
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/customerservice.js?v=cs5"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/analytics.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-    <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/events-tt-activity.js"></script>
+    <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/events-tt-activity.js?v=eta2"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/projectManagement.js"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/newsletter.js?v=nl-bday1"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/contactus.js"></script>
