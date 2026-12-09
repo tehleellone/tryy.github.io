@@ -397,8 +397,9 @@ if (document.readyState === 'loading') {
                     if (duplicateHit) {
                         if (typeof window.smShowDuplicateAccountModal === 'function') {
                             window.smShowDuplicateAccountModal(duplicateHit, { context: 'transfer' });
-                        } else {
-                            alert('This account code already exists on another record.');
+                        } else if (typeof window.smEnsureDuplicateAccountModal === 'function') {
+                            window.smEnsureDuplicateAccountModal();
+                            window.smShowDuplicateAccountModal(duplicateHit, { context: 'transfer' });
                         }
                         submitBtn.disabled = false;
                         submitBtn.innerHTML = '<i data-lucide="send" style="width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i>Submit Transfer Request';
