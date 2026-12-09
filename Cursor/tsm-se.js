@@ -428,11 +428,51 @@
         return row;
     }
 
+    var _tsmSeNoteFieldNamesCache = null;
+
+    async function tsmSeDiscoverNoteFieldNames() {
+        if (_tsmSeNoteFieldNamesCache) return _tsmSeNoteFieldNamesCache.slice();
+        var names = [];
+        var list = TSM_LIST.replace(/'/g, "''");
+        try {
+            var fieldRes = await fetch(SP_URL + "/_api/web/lists/getbytitle('" + list + "')/fields?$select=InternalName,Title,TypeAsString&$top=300", {
+                headers: { Accept: 'application/json;odata=verbose' },
+                credentials: 'include'
+            });
+            if (fieldRes.ok) {
+                var fieldData = await fieldRes.json();
+                ((fieldData.d && fieldData.d.results) || []).forEach(function (f) {
+                    var internal = String(f.InternalName || '');
+                    var type = String(f.TypeAsString || '');
+                    if (!internal || !/note|multiline/i.test(type)) return;
+                    var blob = (internal + ' ' + String(f.Title || '')).toLowerCase();
+                    if (internal === 'Notes' || /notes?|history/.test(blob)) names.push(internal);
+                });
+            }
+        } catch (e) {}
+        names = names.filter(function (n, i) { return n && names.indexOf(n) === i; });
+        if (!names.length) names = ['Notes'];
+        _tsmSeNoteFieldNamesCache = names;
+        return names.slice();
+    }
+
+    function tsmSePickNoteText(item, fieldNames) {
+        if (!item) return '';
+        var texts = (fieldNames || []).map(function (n) {
+            return item[n] != null ? String(item[n]).trim() : '';
+        }).filter(Boolean);
+        texts.sort(function (a, b) { return b.length - a.length; });
+        return texts[0] || '';
+    }
+
     async function tsmSeAttachNotes(rows) {
         if (!rows || !rows.length) return rows;
         var byId = {};
         rows.forEach(function (r) { if (r._spId) byId[r._spId] = r; });
-        var url = SP_URL + "/_api/web/lists/getbytitle('" + TSM_LIST.replace(/'/g, "''") + "')/items?$select=ID,Notes,SM_History&$top=5000";
+        var noteFields = await tsmSeDiscoverNoteFieldNames();
+        var select = 'ID,' + noteFields.join(',');
+        var base = SP_URL + "/_api/web/lists/getbytitle('" + TSM_LIST.replace(/'/g, "''") + "')/items?$select=";
+        var url = base + select + '&$top=5000';
         try {
             while (url) {
                 var res = await fetch(url, {
@@ -440,8 +480,10 @@
                     credentials: 'include'
                 });
                 if (!res.ok) {
-                    if (String(url).indexOf('SM_History') !== -1) {
-                        url = SP_URL + "/_api/web/lists/getbytitle('" + TSM_LIST.replace(/'/g, "''") + "')/items?$select=ID,Notes&$top=5000";
+                    if (noteFields.join(',') !== 'Notes') {
+                        noteFields = ['Notes'];
+                        select = 'ID,Notes';
+                        url = base + select + '&$top=5000';
                         continue;
                     }
                     break;
@@ -450,7 +492,7 @@
                 ((data.d && data.d.results) || []).forEach(function (item) {
                     var row = byId[item.ID];
                     if (!row) return;
-                    var notes = item.Notes || item.SM_History || '';
+                    var notes = tsmSePickNoteText(item, noteFields);
                     if (notes) {
                         row.notes = notes;
                         row.hasSmHistory = true;
@@ -1688,22 +1730,89 @@
         if (typeof lucide !== 'undefined') lucide.createIcons();
     };
 
-    async function tsmSeFetchVersionHistory(row) {
-        if (!row || !row._spId) return [];
-        try {
-            var url = SP_URL + "/_api/web/lists/getbytitle('" + TSM_LIST.replace(/'/g, "''") + "')/items(" + row._spId + ")/versions?$top=20";
-            var res = await fetch(url, { headers: { Accept: 'application/json;odata=verbose' }, credentials: 'include' });
-            if (!res.ok) return [];
-            var data = await res.json();
-            return (data.d.results || []).map(function (v) {
-                return {
-                    version: v.VersionLabel || v.VersionId || '',
-                    modified: v.Modified || v.Created || '',
-                    editor: (v.Editor && v.Editor.LookupValue) || (v.Created_x0020_By && v.Created_x0020_By.LookupValue) || '',
-                    item: v
+    function tsmSePlainText(node) {
+        if (!node) return '';
+        var clone = node.cloneNode(true);
+        clone.querySelectorAll('table').forEach(function (t) { t.remove(); });
+        return (clone.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    async function tsmSeListGuid() {
+        if (window._TSM_SE_LIST_GUID) return window._TSM_SE_LIST_GUID;
+        var res = await fetch(SP_URL + "/_api/web/lists/getbytitle('" + TSM_LIST.replace(/'/g, "''") + "')?$select=Id", {
+            headers: { Accept: 'application/json;odata=verbose' },
+            credentials: 'include'
+        });
+        if (!res.ok) throw new Error('Could not open TSM_SE_Accounts');
+        var data = await res.json();
+        window._TSM_SE_LIST_GUID = data.d.Id;
+        return window._TSM_SE_LIST_GUID;
+    }
+    async function tsmSeItemId(accountCode, row) {
+        if (row && row._spId) return row._spId;
+        var safe = String(accountCode || '').replace(/'/g, "''");
+        var res = await fetch(SP_URL + "/_api/web/lists/getbytitle('" + TSM_LIST.replace(/'/g, "''") + "')/items?$select=ID,Title&$filter=Title eq '" + safe + "'&$top=1", {
+            headers: { Accept: 'application/json;odata=verbose' },
+            credentials: 'include'
+        });
+        if (!res.ok) return null;
+        var data = await res.json();
+        var hit = data.d && data.d.results && data.d.results[0];
+        if (hit && row) row._spId = hit.ID;
+        return hit ? hit.ID : null;
+    }
+    function tsmSeCollectVersionFields(row, fields) {
+        var seen = {};
+        fields.forEach(function (f) { seen[f.label] = true; });
+        row.querySelectorAll('tr').forEach(function (tr) {
+            var tds = tr.querySelectorAll(':scope > td');
+            if (tds.length < 2) return;
+            var label = tsmSePlainText(tds[0]);
+            var value = tsmSePlainText(tds[tds.length - 1]);
+            if (!label || seen[label]) return;
+            if (/^(no\.?|modified|modified by)$/i.test(label)) return;
+            if (/^\d+\.\d+$/.test(label)) return;
+            seen[label] = true;
+            fields.push({ label: label, value: value || '—' });
+        });
+    }
+    function tsmSeParseVersionsPage(html) {
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var table = doc.querySelector('table.ms-settingsframe') || doc.querySelector('table.ms-listviewtable');
+        var rows = table ? Array.prototype.slice.call(table.querySelectorAll('tr')) : Array.prototype.slice.call(doc.querySelectorAll('tr'));
+        var entries = [];
+        var current = null;
+        rows.forEach(function (row) {
+            var cells = row.querySelectorAll(':scope > td, :scope > th');
+            if (cells.length < 2) return;
+            var first = tsmSePlainText(cells[0]).replace(/\s*View\s*$/i, '').trim();
+            var ver = first.match(/^(\d+\.\d+)$/);
+            if (ver) {
+                if (current) entries.push(current);
+                current = {
+                    version: ver[1],
+                    modified: tsmSePlainText(cells[1]),
+                    editor: cells.length > 2 ? tsmSePlainText(cells[2]) : '',
+                    fields: []
                 };
-            });
-        } catch (e) { return []; }
+                tsmSeCollectVersionFields(row, current.fields);
+                return;
+            }
+            if (current) tsmSeCollectVersionFields(row, current.fields);
+        });
+        if (current) entries.push(current);
+        entries.sort(function (a, b) { return parseFloat(b.version) - parseFloat(a.version); });
+        return entries;
+    }
+    window.tsmSeParseVersionsHtml = tsmSeParseVersionsPage;
+    async function tsmSeFetchVersionHistory(itemId) {
+        if (!itemId) return [];
+        var listGuid = await tsmSeListGuid();
+        var guidParam = listGuid;
+        if (guidParam && String(guidParam).charAt(0) !== '{') guidParam = '{' + guidParam + '}';
+        var url = SP_URL + '/_layouts/15/Versions.aspx?list=' + encodeURIComponent(guidParam) + '&ID=' + itemId;
+        var res = await fetch(url, { credentials: 'include' });
+        if (!res.ok) throw new Error('Version history page returned ' + res.status);
+        return tsmSeParseVersionsPage(await res.text());
     }
 
     window.tsmSeHistoryTab = function(tab) {
@@ -1715,59 +1824,53 @@
         });
     };
 
-    window.tsmSeShowAccountHistory = async function (accountCode) {
-        var row = (window.TSM_SE_DATA || []).find(function (r) { return r.code === accountCode; });
-        var notes = row && row.notes;
-        var versions = await tsmSeFetchVersionHistory(row);
-        if (!notes && row && row._spId) {
-            try {
-                var res = await fetch(SP_URL + "/_api/web/lists/getbytitle('" + TSM_LIST.replace(/'/g, "''") + "')/items(" + row._spId + ")?$select=Notes,SM_History", {
-                    headers: { Accept: 'application/json;odata=verbose' },
-                    credentials: 'include'
-                });
-                if (!res.ok) {
-                    res = await fetch(SP_URL + "/_api/web/lists/getbytitle('" + TSM_LIST.replace(/'/g, "''") + "')/items(" + row._spId + ")?$select=Notes", {
-                        headers: { Accept: 'application/json;odata=verbose' },
-                        credentials: 'include'
-                    });
-                }
-                if (res.ok) {
-                    var data = await res.json();
-                    notes = data && data.d ? (data.d.Notes || data.d.SM_History || '') : '';
-                    if (notes) row.notes = notes;
-                }
-            } catch (e) {}
+    async function tsmSeLoadTransferNotes(itemId) {
+        if (!itemId) return '';
+        var list = TSM_LIST.replace(/'/g, "''");
+        var names = await tsmSeDiscoverNoteFieldNames();
+        async function readWith(fields) {
+            var select = fields.join(',');
+            var res = await fetch(SP_URL + "/_api/web/lists/getbytitle('" + list + "')/items(" + itemId + ")?$select=" + select, {
+                headers: { Accept: 'application/json;odata=verbose' },
+                credentials: 'include'
+            });
+            if (!res.ok) return '';
+            var data = await res.json();
+            return tsmSePickNoteText(data.d || {}, fields);
         }
-        if (!notes && !versions.length) {
-            alert('No transfer history or TSM_SE version history found for this account.');
+        try {
+            var text = await readWith(names);
+            if (!text && names.join(',') !== 'Notes') text = await readWith(['Notes']);
+            return text || '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    window.tsmSeShowAccountHistory = async function (accountCode, spItemId) {
+        var code = String(accountCode || '').trim();
+        var row = (window.TSM_SE_DATA || []).find(function (r) { return String(r.code).trim() === code; });
+        var itemId = spItemId || (row && row._spId) || null;
+        if (!itemId) itemId = await tsmSeItemId(code, row);
+        if (!itemId) {
+            alert('Could not find this account in TSM_SE_Accounts.');
             return;
         }
-        var modal = document.createElement('div');
-        modal.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,.62);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:1rem;';
-        var esc = String(notes || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-        var versionHtml = versions.length ? versions.map(function (v) {
-            var changed = ['CustomerName','ParentCode','AccountManager','AccountDirector','ServiceManager','LineManager','Team','Segment']
-                .map(function (k) { return v.item[k] !== undefined ? '<div><strong>' + k + ':</strong> ' + tsmSeEscHtml(v.item[k]) + '</div>' : ''; }).join('');
-            return '<div style="padding:.7rem .8rem;border:1px solid var(--border);border-radius:10px;margin-bottom:.55rem;background:var(--bg-secondary);">' +
-                '<div style="font-weight:800;color:var(--t1);">Version ' + tsmSeEscHtml(v.version || '-') + '</div>' +
-                '<div style="font-size:12px;color:var(--t3);margin:.15rem 0 .45rem;">' + tsmSeEscHtml(v.modified || '') + (v.editor ? ' · ' + tsmSeEscHtml(v.editor) : '') + '</div>' +
-                '<div style="font-size:12px;line-height:1.55;color:var(--t2);">' + (changed || 'Version metadata available.') + '</div></div>';
-        }).join('') : '<div style="color:var(--t3);">No TSM_SE version history returned.</div>';
-        var defaultTab = notes ? 'transfer' : 'versions';
-        modal.innerHTML = '<div style="background:var(--bg-card);border:1px solid var(--border);border-radius:14px;padding:1.15rem 1.25rem;max-width:860px;width:100%;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,.35);">' +
-            '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:.85rem;">' +
-            '<div><h3 style="margin:0;font-size:1rem;font-weight:800;color:var(--t1);">Account history</h3>' +
-            '<p style="margin:.25rem 0 0;font-size:.72rem;color:var(--t3);">Account ' + String(accountCode).replace(/</g,'') + ' — transfer copy and TSM_SE version history</p></div>' +
-            '<button type="button" class="reset-btn" id="tsmSeHistClose">Close</button></div>' +
-            '<div style="display:flex;gap:8px;margin-bottom:.75rem;">' +
-            (notes ? '<button type="button" id="tsmSeHistBtn_transfer" class="' + (defaultTab === 'transfer' ? 'export-btn' : 'reset-btn') + '" onclick="tsmSeHistoryTab(\'transfer\')">Transfer history</button>' : '') +
-            (versions.length ? '<button type="button" id="tsmSeHistBtn_versions" class="' + (defaultTab === 'versions' ? 'export-btn' : 'reset-btn') + '" onclick="tsmSeHistoryTab(\'versions\')">Version history</button>' : '') +
-            '</div>' +
-            '<div id="tsmSeHistTab_transfer" style="display:' + (defaultTab === 'transfer' ? 'block' : 'none') + ';flex:1;overflow:auto;"><pre style="margin:0;white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.7;background:var(--bg-secondary);padding:1rem 1.1rem;border-radius:10px;border:1px solid var(--border);color:var(--t1);">' + esc + '</pre></div>' +
-            '<div id="tsmSeHistTab_versions" style="display:' + (defaultTab === 'versions' ? 'block' : 'none') + ';flex:1;overflow:auto;">' + versionHtml + '</div></div>';
-        document.body.appendChild(modal);
-        modal.querySelector('#tsmSeHistClose').addEventListener('click', function () { modal.remove(); });
-        modal.addEventListener('click', function (e) { if (e.target === modal) modal.remove(); });
+        var heading = code + (row && row.customer ? ' · ' + row.customer : '');
+        if (typeof window.smShowItemHistoryForList !== 'function') {
+            alert('History view is not available. Publish servicemanagement.html with the latest dashboard script, then hard-refresh.');
+            return;
+        }
+        var notes = (row && row.notes) || '';
+        try {
+            if (!notes) notes = await tsmSeLoadTransferNotes(itemId);
+            if (notes && row) row.notes = notes;
+        } catch (eN) { notes = notes || ''; }
+        try {
+            await window.smShowItemHistoryForList(TSM_LIST, itemId, heading, notes);
+        } catch (e) {
+            alert('Could not load version history: ' + (e && e.message ? e.message : e));
+        }
     };
 
     window.tsmSeSetSegment = function(seg) {
@@ -1842,7 +1945,7 @@
                         html += '<button type="button" class="export-btn" style="padding:3px 7px;font-size:10px;width:100%;background:linear-gradient(135deg,#f97316,#ea580c);color:#fff;" onclick="tsmSeOpenTransfer(\'' + esc(a.code) + '\')">Transfer' + dir + '</button>';
                     }
                 }
-                html += '<button type="button" class="reset-btn" style="padding:3px 7px;font-size:10px;width:100%;" onclick="tsmSeShowAccountHistory(\'' + esc(a.code) + '\')">History</button>';
+                html += '<button type="button" class="reset-btn" style="padding:3px 7px;font-size:10px;width:100%;" onclick="tsmSeShowAccountHistory(\'' + esc(a.code) + '\',' + (a._spId ? String(a._spId) : 'null') + ')">History</button>';
                 html += '</div>';
                 return html;
             },
