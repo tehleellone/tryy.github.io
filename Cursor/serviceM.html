@@ -9455,6 +9455,15 @@ ${USER_CONTEXT.userName}`
             return !!(sectionEl && dashboardView && sectionEl !== dashboardView && dashboardView.contains(sectionEl));
         }
 
+        function smRehomeTransferSections() {
+            var dashboardView = document.getElementById('dashboard-view');
+            if (!dashboardView) return;
+            ['transfer-requests', 'sdReviewTransferView'].forEach(function (id) {
+                var el = document.getElementById(id);
+                if (el && !dashboardView.contains(el)) dashboardView.appendChild(el);
+            });
+        }
+
         function smClearModuleLayoutModes() {
             var contentDiv = document.querySelector('#dashboardContent .content') || document.querySelector('.content');
             var portalShell = document.getElementById('dashboardContent') || document.querySelector('.portal-shell');
@@ -9634,6 +9643,10 @@ ${USER_CONTEXT.userName}`
         function switchDashboardSection(sectionId) {
             if (sectionId !== 'eta-view') smDropEventsStyleLeak();
             if (typeof smNormalizeContentSections === 'function') smNormalizeContentSections();
+            if (sectionId === 'transfer-requests' || sectionId === 'sdReviewTransferView') {
+                if (typeof window.transferInjectSections === 'function') window.transferInjectSections();
+                smRehomeTransferSections();
+            }
             if (sectionId === 'cs-view') sectionId = 'customerServiceView';
             // Track page view
             if (typeof analyticsTrackPage === 'function') {
@@ -9729,14 +9742,18 @@ ${USER_CONTEXT.userName}`
                 var hasDashData = (typeof ALL_DATA !== 'undefined' && ALL_DATA && ALL_DATA.length > 0);
                 if (dashInnerContent) dashInnerContent.style.display = hasDashData ? 'block' : 'none';
                 if (dashLoading) dashLoading.style.display = hasDashData ? 'none' : 'block';
-            } else if (targetSection && smIsNestedInDashboardView(targetSection)) {
+            } else if (targetSection && (smIsNestedInDashboardView(targetSection) || sectionId === 'transfer-requests' || sectionId === 'sdReviewTransferView')) {
                 if (dashboardView) {
+                    dashboardView.style.removeProperty('display');
+                    dashboardView.style.removeProperty('visibility');
+                    dashboardView.style.removeProperty('height');
                     dashboardView.style.display = 'block';
                     dashboardView.style.visibility = 'visible';
                 }
                 if (dashInnerContent) dashInnerContent.style.display = 'none';
                 if (dashLoading) dashLoading.style.display = 'none';
                 targetSection.style.display = 'block';
+                targetSection.style.visibility = 'visible';
             } else {
                 if (dashboardView) {
                     dashboardView.style.display = 'none';
@@ -12746,7 +12763,7 @@ else if (sectionId === 'portalAnalyticsView') {
 <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/tsm-pending-escalation.js"></script>
 <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/pending.js"></script>
 <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/am-ad.js"></script>
-<script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/transfer.js?v=tsmse9"></script>
+<script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/transfer.js?v=tsmse10"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/customerservice.js?v=cs6"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/analytics.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
