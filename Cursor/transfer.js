@@ -395,7 +395,11 @@ if (document.readyState === 'loading') {
                         ignoreWhere: tData.fromTsmSe ? 'TSM_SE' : 'Service Management'
                     });
                     if (duplicateHit) {
-                        alert(window.smExplainDuplicateAccount(duplicateHit));
+                        if (typeof window.smShowDuplicateAccountModal === 'function') {
+                            window.smShowDuplicateAccountModal(duplicateHit, { context: 'transfer' });
+                        } else {
+                            alert('This account code already exists on another record.');
+                        }
                         submitBtn.disabled = false;
                         submitBtn.innerHTML = '<i data-lucide="send" style="width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i>Submit Transfer Request';
                         if (typeof lucide !== 'undefined') lucide.createIcons();
