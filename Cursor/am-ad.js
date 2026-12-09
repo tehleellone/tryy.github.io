@@ -63,9 +63,13 @@ var AM_MY_REQUESTS = [];
         var where = a._where ? ' — ' + a._where : '';
         if (titleEl) titleEl.textContent = 'Account code already exists' + where;
         if (subEl) {
-            subEl.textContent = opts.context === 'transfer'
-                ? 'This account code already exists on another record. The transfer cannot continue until the conflict is resolved.'
-                : 'This account code is already in the system. A duplicate new-account request cannot be raised.';
+            if (opts.context === 'transfer-proposed-team') {
+                subEl.textContent = 'This account code is already on proposed team "' + (opts.proposedTeam || a.Team || '—') + '". Transfer is not allowed — there is nothing to move.';
+            } else if (opts.context === 'transfer') {
+                subEl.textContent = 'This account code already exists on another record. The transfer cannot continue until the conflict is resolved.';
+            } else {
+                subEl.textContent = 'This account code is already in the system. A duplicate new-account request cannot be raised.';
+            }
         }
         var detail = smDupRows(a);
         var html = '<div style="border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--bg-secondary);"><table style="width:100%;border-collapse:collapse;font-size:13px;">';
