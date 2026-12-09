@@ -663,6 +663,27 @@ function csDetermineUserRole() {
     }
 }
 
+function csIsPortalAdmin() {
+    var u = window.USER_CONTEXT;
+    if (u && (u.isAdmin === true || u.role === 'Admin')) return true;
+    var email = (CS_USER_CONTEXT.userEmail || '').toLowerCase();
+    var name = (CS_USER_CONTEXT.userName || '').toLowerCase();
+    return CS_ACCESS_CONTROL.some(function (a) {
+        var match = (email && (a.email || '').toLowerCase() === email) ||
+            (name && (a.title || '').toLowerCase() === name);
+        return match && a.role === 'Admin';
+    });
+}
+
+window.csToggleReviewClock = function () {
+    var panel = document.getElementById('csReviewClockPanel');
+    var btn = document.getElementById('csReviewClockBtn');
+    if (!panel) return;
+    var open = panel.style.display === 'none';
+    panel.style.display = open ? 'block' : 'none';
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+};
+
 // ─── TABS ──────────────────────────────────────────────────────────────────────
 function csInitTabs() {
     const team    = CS_USER_CONTEXT.userTeam;
@@ -2535,14 +2556,17 @@ window.csViewDetails = async function (period, accountCode, event) {
             '<span style="color:var(--t2);">' + (h.detail || '—') + '</span>' +
             '<span style="color:var(--t3);">' + (h.by || '—') + '</span></div>';
     }).join('');
-    const clockHtml = '<div style="margin-bottom:18px;padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--bg-secondary);">' +
-        '<div style="font-size:12px;font-weight:800;color:var(--t1);margin-bottom:10px;">Review clock</div>' +
-        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">' +
-        '<div><div style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;">Review started</div><div style="font-size:14px;font-weight:800;color:var(--t1);margin-top:3px;">' + (csFormatStamp(review.startedOn) || 'Not started') + '</div><div style="font-size:11px;color:var(--t3);">First save that includes an attempt</div></div>' +
-        '<div><div style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;">Review completed</div><div style="font-size:14px;font-weight:800;color:var(--t1);margin-top:3px;">' + (csFormatStamp(review.completedOn) || 'Not completed') + '</div><div style="font-size:11px;color:var(--t3);">First save into a finished status</div></div></div>' +
-        '<div style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;margin-bottom:4px;">Save history</div>' +
-        (historyRows || '<div style="font-size:12px;color:var(--t3);">No saves recorded yet. The next save writes the first line.</div>') +
-        '</div>';
+    const clockHtml = csIsPortalAdmin()
+        ? '<div style="margin:-4px 0 16px;">' +
+          '<button type="button" id="csReviewClockBtn" onclick="csToggleReviewClock()" aria-expanded="false" style="display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg-secondary);color:var(--t1);font-size:12px;font-weight:700;cursor:pointer;">Review clock</button>' +
+          '<div id="csReviewClockPanel" style="display:none;margin-top:10px;padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--bg-secondary);">' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">' +
+          '<div><div style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;">Review started</div><div style="font-size:14px;font-weight:800;color:var(--t1);margin-top:3px;">' + (csFormatStamp(review.startedOn) || 'Not started') + '</div><div style="font-size:11px;color:var(--t3);">First save that includes an attempt</div></div>' +
+          '<div><div style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;">Review completed</div><div style="font-size:14px;font-weight:800;color:var(--t1);margin-top:3px;">' + (csFormatStamp(review.completedOn) || 'Not completed') + '</div><div style="font-size:11px;color:var(--t3);">First save into a finished status</div></div></div>' +
+          '<div style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;margin-bottom:4px;">Save history</div>' +
+          (historyRows || '<div style="font-size:12px;color:var(--t3);">No saves recorded yet. The next save writes the first line.</div>') +
+          '</div></div>'
+        : '';
 
     modal.innerHTML = `
     <div style="background:var(--bg-card);border-radius:16px;padding:28px;max-width:760px;margin:40px auto;box-shadow:var(--ch);border:1px solid var(--border);">
