@@ -153,6 +153,13 @@ var CS_CHARTS_VISIBLE = false;
 var CS_REVIEWS_LIST  = 'MSR_QSR_Reviews';
 var CS_ACCOUNTS_LIST = 'Service Manager Request';
 var CS_HEALTH_LIST   = 'Health_Check_Reviews';
+var CS_REVIEW_CACHE = {};
+var CS_LOAD_WIDE = false;
+var CS_HEALTH_LOADED = false;
+var CS_DIFFICULT_LIMIT = 5;
+var CS_TIME_FIELDS = null;
+var CS_SAVED_TIME = {};
+var CS_FINISHED_STATUSES = ['Completed', 'Not Applicable', 'Customer Declined', 'No Show', 'Unreachable'];
 var CS_TL_ELIGIBLE_STATUSES = ['Failed', 'Unreachable', 'Customer Declined', 'No Show'];
 var _csUserIdCache = {};
 
@@ -304,19 +311,19 @@ window.showCSBack = function () {
 // ─── DATA FETCH ────────────────────────────────────────────────────────────────
 async function csFetchSharePointData() {
     try {
+        CS_REVIEW_CACHE = {};
+        CS_REVIEWS = [];
+        CS_LOAD_WIDE = false;
         await csGetCurrentUser();
         await csFetchAccessControl();
         await csFetchAccounts();
-        await csFetchReviews();
-        await csFetchHealthChecks();
         csDetermineUserRole();
-        console.log('[CS] Data loaded - Accounts:', CS_ACCOUNTS.length, 'Reviews:', CS_REVIEWS.length, 'Role:', CS_USER_CONTEXT.role, 'Team:', CS_USER_CONTEXT.userTeam);
         document.getElementById('csLoadingScreen').style.display = 'none';
         document.getElementById('csMainContent').style.display = 'block';
         csPopulateFilters();
+        console.log('[CS] Accounts ready:', CS_ACCOUNTS.length, 'Role:', CS_USER_CONTEXT.role, 'Team:', CS_USER_CONTEXT.userTeam);
         csInitTabs();
         csRenderBreadcrumb();
-        csRefreshMSRQSRDashboard();
         CS_DATA_LOADED = true;
         if (typeof lucide !== 'undefined') lucide.createIcons();
     } catch (err) {
@@ -376,25 +383,153 @@ async function csFetchAccounts() {
         requestType:    item.Request_x0020_Type || '',
         proposedTeam:   item.Proposed_x0020_Team || ''
     }));
+    var byCode = {};
+    CS_ACCOUNTS.forEach(function (a) {
+        var prev = byCode[a.code];
+        if (!prev) { byCode[a.code] = a; return; }
+        function rank(x) {
+            if (x.requestStatus === 'OnBoarded') return 3;
+            if (x.requestStatus === 'AM_Approved') return 2;
+            return 1;
+        }
+        byCode[a.code] = rank(a) > rank(prev) ? a : prev;
+    });
+    CS_ACCOUNTS = Object.keys(byCode).map(function (k) { return byCode[k]; });
 }
 
-// ─── FETCH REVIEWS (v2 — new columns) ─────────────────────────────────────────
-async function csFetchReviews() {
-    const url = CS_SP_URL + "/_api/web/lists/getbytitle('" + CS_REVIEWS_LIST + "')/items?" +
-"$select=ID,Title,Account_Code,Review_Type,Review_Period,Review_Due_Date,Review_Status," +
+// ─── FETCH REVIEWS (current month / current quarter, then on demand) ──────────
+function csMonthLabel(index) {
+    return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][index] || '';
+}
+function csUnpackReviewMeta(notes) {
+    var raw = String(notes || '');
+    var m = /\[\[CSMETA started=([^\s]*) completed=([^\s]*)\]\]/.exec(raw);
+    return {
+        notes: raw.replace(/\n?\[\[CSMETA[^\]]*\]\]/g, '').trim(),
+        started: m && m[1] ? m[1] : '',
+        completed: m && m[2] ? m[2] : ''
+    };
+}
+function csPackReviewMeta(notes, started, completed) {
+    var clean = csUnpackReviewMeta(notes).notes;
+    if (!started && !completed) return clean;
+    return (clean ? clean + '\n' : '') + '[[CSMETA started=' + (started || '') + ' completed=' + (completed || '') + ']]';
+}
+function csFormatStamp(value) {
+    if (!value) return '';
+    var d = new Date(value);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('en-GB', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' });
+}
+function csFilterForReviewKey(key) {
+    var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    function ors(list) { return list.map(function (p) { return "Review_Period eq '" + p.replace(/'/g, "''") + "'"; }).join(' or '); }
+    if (key.indexOf('MSR:') === 0) return "Review_Period eq '" + key.slice(4).replace(/'/g, "''") + "'";
+    if (key.indexOf('QSRM:') === 0) return "Review_Period eq '" + key.slice(5).replace(/'/g, "''") + "'";
+    if (key.indexOf('QSR:') === 0) return "startswith(Review_Period,'" + key.slice(4).replace(/'/g, "''") + "')";
+    if (key.indexOf('MSRY:') === 0) {
+        var y = key.slice(5);
+        return ors(months.map(function (m) { return m + ' ' + y; }));
+    }
+    if (key.indexOf('QSRY:') === 0) {
+        var yq = key.slice(5);
+        return [1,2,3,4].map(function (q) { return "startswith(Review_Period,'Q" + q + " " + yq + "')"; }).join(' or ');
+    }
+    return '';
+}
+function csCurrentPeriodKey() {
+    var now = new Date();
+    var y = now.getFullYear();
+    if (CS_ACTIVE_TAB === 'QSR') return 'QSR:Q' + (Math.floor(now.getMonth() / 3) + 1) + ' ' + y;
+    return 'MSR:' + csMonthLabel(now.getMonth()) + ' ' + y;
+}
+function csKeysForCurrentFilters() {
+    var now = new Date();
+    var year = csGetSelectVal('csFilterYear');
+    var quarter = csGetSelectVal('csFilterQuarter');
+    var month = csGetSelectVal('csFilterMonth');
+    if (CS_ACTIVE_TAB === 'HC') return [];
+    if (!year && quarter === '' && month === '') {
+        if (CS_LOAD_WIDE) {
+            var yNow = now.getFullYear();
+            if (CS_ACTIVE_TAB === 'QSR') return ['QSRY:' + yNow, 'QSRY:' + (yNow - 1)];
+            return ['MSRY:' + yNow, 'MSRY:' + (yNow - 1)];
+        }
+        return [csCurrentPeriodKey()];
+    }
+    var y = year || String(now.getFullYear());
+    if (CS_ACTIVE_TAB === 'QSR') {
+        if (quarter && month !== '') return ['QSRM:Q' + String(quarter).replace('Q','') + ' ' + y + ' - ' + csMonthLabel(parseInt(month, 10))];
+        if (quarter) return ['QSR:Q' + String(quarter).replace('Q','') + ' ' + y];
+        if (month !== '') {
+            var mi = parseInt(month, 10);
+            return ['QSRM:Q' + (Math.floor(mi / 3) + 1) + ' ' + y + ' - ' + csMonthLabel(mi)];
+        }
+        return ['QSRY:' + y];
+    }
+    if (month !== '') return ['MSR:' + csMonthLabel(parseInt(month, 10)) + ' ' + y];
+    return ['MSRY:' + y];
+}
+async function csFetchReviewKey(key) {
+    if (!key || CS_REVIEW_CACHE[key]) return;
+    var filter = csFilterForReviewKey(key);
+    if (!filter) return;
+    console.log('[CS] Loading reviews for', key);
+    await csFetchReviews(filter);
+    CS_REVIEW_CACHE[key] = true;
+}
+async function csEnsureReviewWindow() {
+    if (CS_ACTIVE_TAB === 'HC') return;
+    var keys = csKeysForCurrentFilters();
+    for (var i = 0; i < keys.length; i++) {
+        if (!CS_REVIEW_CACHE[keys[i]]) await csFetchReviewKey(keys[i]);
+    }
+}
+async function csRefreshLoadedReviews() {
+    var keys = Object.keys(CS_REVIEW_CACHE);
+    if (!keys.length) {
+        await csEnsureReviewWindow();
+        return;
+    }
+    CS_REVIEW_CACHE = {};
+    CS_REVIEWS = [];
+    for (var i = 0; i < keys.length; i++) await csFetchReviewKey(keys[i]);
+}
+async function csFetchReviews(filterOverride) {
+    if (arguments.length === 0) {
+        await csRefreshLoadedReviews();
+        return;
+    }
+    var timeSelect = '';
+    if (CS_TIME_FIELDS && CS_TIME_FIELDS.started && CS_TIME_FIELDS.completed) {
+        timeSelect = ',' + CS_TIME_FIELDS.started + ',' + CS_TIME_FIELDS.completed;
+    }
+    var select = "ID,Title,Account_Code,Review_Type,Review_Period,Review_Due_Date,Review_Status," +
         "Actual_Review_Date,Agreed_Date,Review_Notes,Action_Items,LM_Attended,Review_Mode,Customer_Eligibility,Eligibility_Reason," +
         "Attempt_1_Date,Attempt_1_Notes,Event_Ref_1,Customer_Reachable_1," +
         "Attempt_2_Date,Attempt_2_Notes,Event_Ref_2,Customer_Reachable_2," +
         "Attempt_3_Date,Attempt_3_Notes,Event_Ref_3,Customer_Reachable_3," +
         "Review_Date_Agreed," +
         "outbound_call_validation,tm_attempt_to_reach_customer,spoc_details_request_email_to_am," +
-        "last_qsr_date,final_comments,tl_validation_updated_by,tl_validation_updated_date&$top=20000";
-
-    const res = await fetch(url, { headers: { 'Accept': 'application/json;odata=verbose' }, credentials: 'include' });
+        "last_qsr_date,final_comments,tl_validation_updated_by,tl_validation_updated_date" + timeSelect;
+    var url = CS_SP_URL + "/_api/web/lists/getbytitle('" + CS_REVIEWS_LIST + "')/items?$select=" + select +
+        "&$top=5000&$filter=" + encodeURIComponent(filterOverride);
+    var res = await fetch(url, { headers: { 'Accept': 'application/json;odata=verbose' }, credentials: 'include' });
+    if (!res.ok && timeSelect) {
+        CS_TIME_FIELDS = { started: null, completed: null };
+        select = select.replace(timeSelect, '');
+        url = CS_SP_URL + "/_api/web/lists/getbytitle('" + CS_REVIEWS_LIST + "')/items?$select=" + select +
+            "&$top=5000&$filter=" + encodeURIComponent(filterOverride);
+        res = await fetch(url, { headers: { 'Accept': 'application/json;odata=verbose' }, credentials: 'include' });
+    }
     if (!res.ok) throw new Error('Failed to fetch reviews');
     const data = await res.json();
 
-    CS_REVIEWS = data.d.results.map(item => ({
+    var incoming = data.d.results.map(item => {
+        var meta = csUnpackReviewMeta(item.Review_Notes || '');
+        var startedRaw = (CS_TIME_FIELDS && CS_TIME_FIELDS.started && item[CS_TIME_FIELDS.started]) || meta.started || '';
+        var completedRaw = (CS_TIME_FIELDS && CS_TIME_FIELDS.completed && item[CS_TIME_FIELDS.completed]) || meta.completed || '';
+        return ({
         id:           item.ID,
         period:       item.Review_Period    || '',
         accountCode:  item.Account_Code     || '',
@@ -403,7 +538,9 @@ async function csFetchReviews() {
         reviewDate:   item.Actual_Review_Date ? new Date(item.Actual_Review_Date).toISOString().split('T')[0] : null,
         dueDate:      item.Review_Due_Date  ? new Date(item.Review_Due_Date).toISOString().split('T')[0]  : null,
         agreedDate:   item.Agreed_Date      ? new Date(item.Agreed_Date).toISOString().split('T')[0]      : null,
-        reviewNotes:  item.Review_Notes     || '',
+        startedOn:    startedRaw || '',
+        completedOn:  completedRaw || '',
+        reviewNotes:  meta.notes,
         actionItems:  item.Action_Items     || '',
         // Attempt 1
         attempt1Date:  item.Attempt_1_Date ? new Date(item.Attempt_1_Date).toISOString().split('T')[0] : '',
@@ -434,7 +571,11 @@ async function csFetchReviews() {
         tl_validation_updated_by: item.tl_validation_updated_by || '',
         tl_validation_updated_date: item.tl_validation_updated_date
             ? new Date(item.tl_validation_updated_date).toISOString().split('T')[0] : ''
-    }));
+    }); });
+    var byId = {};
+    CS_REVIEWS.forEach(function (r) { byId[r.id] = r; });
+    incoming.forEach(function (r) { byId[r.id] = r; });
+    CS_REVIEWS = Object.keys(byId).map(function (k) { return byId[k]; });
 
     // Auto-mark Failed if period deadline passed and still open
     const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -523,7 +664,30 @@ const showHC  = isAdmin || CS_USER_CONTEXT.isTSMManager || tsmTeams.includes(tea
     csSetTab(CS_ACTIVE_TAB);
 }
 
+function csCaptureTimeFilters(tab) {
+    if (!tab || !document.getElementById('csFilterYear')) return;
+    CS_SAVED_TIME[tab] = {
+        y: csGetSelectVal('csFilterYear'),
+        q: csGetSelectVal('csFilterQuarter'),
+        m: csGetSelectVal('csFilterMonth'),
+        w: csGetSelectVal('csFilterWeek')
+    };
+}
+function csRestoreTimeFilters(tab) {
+    var saved = CS_SAVED_TIME[tab];
+    if (!saved) return false;
+    var yearEl = document.getElementById('csFilterYear');
+    var qEl = document.getElementById('csFilterQuarter');
+    var mEl = document.getElementById('csFilterMonth');
+    var wEl = document.getElementById('csFilterWeek');
+    if (yearEl) yearEl.value = saved.y || '';
+    if (qEl) qEl.value = saved.q || '';
+    if (mEl) mEl.value = saved.m || '';
+    if (wEl) wEl.value = saved.w || '';
+    return true;
+}
 window.csSetTab = function(tab) {
+    if (CS_ACTIVE_TAB && CS_ACTIVE_TAB !== tab) csCaptureTimeFilters(CS_ACTIVE_TAB);
     CS_ACTIVE_TAB = tab;
     ['MSR','QSR','HC'].forEach(function(t) {
         const btn = document.getElementById('csTab' + t);
@@ -547,30 +711,14 @@ window.csSetTab = function(tab) {
   if (tab === 'HC') {
         csPopulateFilters();
         csPlaceTopFiltersAtTop();
-        csRefreshHCDashboard();
-        var hcGrid = document.getElementById('csHCContent');
-        if (hcGrid && !document.getElementById('csHCAnalyticsWrap')) {
-            var analyticsDiv = document.createElement('div');
-            analyticsDiv.id = 'csHCAnalyticsWrap';
-            analyticsDiv.style.marginBottom = '1rem';
-            analyticsDiv.innerHTML =
-                '<div style="text-align:center;margin:1rem 0;">' +
-                '<button type="button" class="export-btn" onclick="csToggleHCCharts()" style="padding:12px 24px;font-size:14px;">' +
-                '<i data-lucide="eye" id="csHCChartsIcon" style="width:16px;height:16px;display:inline-block;vertical-align:middle;margin-right:6px;"></i>' +
-                '<span id="csHCChartsBtnText">Show Analytics Charts</span>' +
-                '</button></div>' +
-                '<div id="csHCChartsSection" style="display:none;"></div>';
-            // Insert before the table section
-            var tableSection = hcGrid.querySelector('.table-section');
-            if (tableSection) hcGrid.insertBefore(analyticsDiv, tableSection);
-            else hcGrid.insertBefore(analyticsDiv, hcGrid.firstChild);
-            if (typeof lucide !== 'undefined') lucide.createIcons();
-        }
+        var hcReady = CS_HEALTH_LOADED ? Promise.resolve() : csFetchHealthChecks().then(function () { CS_HEALTH_LOADED = true; });
+        hcReady.then(function () { csRefreshHCDashboard(); });
     }
     else {
         csPopulateFilters();
+        csRestoreTimeFilters(tab);
         csPlaceTopFiltersAtTop();
-        csRefreshMSRQSRDashboard();
+        csEnsureReviewWindow().then(function () { csRefreshMSRQSRDashboard(); });
     }
 if (typeof lucide !== 'undefined') lucide.createIcons();
 };
@@ -690,9 +838,11 @@ function csEnsureTopTimeFilters() {
     ['csFilterYear','csFilterQuarter','csFilterMonth','csFilterWeek'].forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
-        el.addEventListener('change', () => {
+        el.addEventListener('change', function () {
+            CS_LOAD_WIDE = false;
+            csCaptureTimeFilters(CS_ACTIVE_TAB);
             csUpdateTopTimeFiltersOptions();
-            csRefreshActiveDashboard();
+            csEnsureReviewWindow().then(function () { csRefreshActiveDashboard(); });
         });
     });
 
@@ -852,6 +1002,8 @@ function csUpdateTopTimeFiltersOptions() {
 
     const isHC = CS_ACTIVE_TAB === 'HC';
     const years = new Set();
+    var nowYearSeed = new Date().getFullYear();
+    if (!isHC) { years.add(nowYearSeed); years.add(nowYearSeed - 1); years.add(nowYearSeed + 1); }
     const quarters = new Set();
     const metas = [];
 
@@ -896,7 +1048,8 @@ function csUpdateTopTimeFiltersOptions() {
     const quartersC = new Set();
     metas.forEach(m => { if (!ySel || m.year === ySel) quartersC.add(m.quarter); });
     qEl.innerHTML = `<option value="">All Quarters</option>`;
-    Array.from(quartersC).sort((a,b)=>a-b).forEach(q => { qEl.innerHTML += `<option value="${q}">Q${q}</option>`; });
+    var quarterChoices = isHC ? Array.from(quartersC) : [1, 2, 3, 4];
+    quarterChoices.sort((a,b)=>a-b).forEach(q => { qEl.innerHTML += `<option value="${q}">Q${q}</option>`; });
 
     const monthsC = new Set();
     metas.forEach(m => {
@@ -906,7 +1059,9 @@ function csUpdateTopTimeFiltersOptions() {
     });
     const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
     mEl.innerHTML = `<option value="">All Months</option>`;
-    Array.from(monthsC).sort((a,b)=>a-b).forEach(mi => { mEl.innerHTML += `<option value="${mi}">${MONTHS[mi] || ('Month '+(mi+1))}</option>`; });
+    var monthChoices = isHC ? Array.from(monthsC) : MONTHS.map(function (_, i) { return i; });
+    if (!isHC && qSel) monthChoices = monthChoices.filter(function (mi) { return Math.floor(mi / 3) + 1 === qSel; });
+    monthChoices.sort((a,b)=>a-b).forEach(mi => { mEl.innerHTML += `<option value="${mi}">${MONTHS[mi] || ('Month '+(mi+1))}</option>`; });
 
     const weeksC = new Set();
     metas.forEach(m => {
@@ -957,8 +1112,13 @@ function csInitDefaultTopTimeFiltersForTab() {
     const wEl = document.getElementById('csFilterWeek');
 
     if (yearEl) yearEl.value = y;
-    if (mEl) mEl.value = mi;
-    if (qEl) qEl.value = '';
+    if (CS_ACTIVE_TAB === 'QSR') {
+        if (qEl) qEl.value = String(Math.floor(now.getMonth() / 3) + 1);
+        if (mEl) mEl.value = '';
+    } else {
+        if (mEl) mEl.value = mi;
+        if (qEl) qEl.value = '';
+    }
     if (wEl) wEl.value = '';
     CS_SELECTED_STATUSES = [];
     csUpdateStatusSelectedText();
@@ -967,20 +1127,24 @@ function csInitDefaultTopTimeFiltersForTab() {
 }
 
 window.csSelectAllTimeData = function() {
+    CS_LOAD_WIDE = true;
     ['csFilterYear','csFilterQuarter','csFilterMonth','csFilterWeek'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
     CS_SELECTED_STATUSES = [];
     csUpdateStatusSelectedText();
-    csRefreshActiveDashboard();
+    csCaptureTimeFilters(CS_ACTIVE_TAB);
+    csEnsureReviewWindow().then(function () { csRefreshActiveDashboard(); });
 };
 
 window.csResetTopFilters = function() {
+    CS_LOAD_WIDE = false;
     CS_TIME_FILTER_INIT[CS_ACTIVE_TAB] = false;
+    delete CS_SAVED_TIME[CS_ACTIVE_TAB];
     csUpdateTopTimeFiltersOptions();
     csInitDefaultTopTimeFiltersForTab();
-    csRefreshActiveDashboard();
+    csEnsureReviewWindow().then(function () { csRefreshActiveDashboard(); });
 };
 
 window.csToggleStatusDropdown = function() {
@@ -1072,15 +1236,50 @@ function csReviewStatusCounts(reviews) {
         const due = new Date(r.dueDate), today = new Date(); today.setHours(0,0,0,0);
         return due < today && !terminal.includes(r.status);
     }).length;
-    const rate = total > 0 ? ((completed / total) * 100).toFixed(1) : 0;
+    const done = completed + notApplicable + declined + noShow + unreachable;
+    const rate = total > 0 ? ((done / total) * 100).toFixed(1) : 0;
     const lmAttendedYes = reviews.filter(r => r.lmAttended === 'Yes').length;
-    return { total, completed, inProgress, pending, declined, noShow, unreachable, failed, notApplicable, overdue, rate, lmAttendedYes };
+    return { total, completed, inProgress, pending, declined, noShow, unreachable, failed, notApplicable, overdue, done, rate, lmAttendedYes };
 }
+
+function csRateInfoButton(onDark) {
+    var border = onDark ? 'rgba(255,255,255,.95)' : 'var(--acc)';
+    var color = onDark ? '#fff' : 'var(--acc)';
+    var bg = onDark ? 'rgba(255,255,255,.18)' : 'transparent';
+    return '<span role="button" tabindex="0" onclick="csToggleRateInfo(event)" title="What counts in the completion rate" style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;min-width:22px;border-radius:50%;border:1.5px solid ' + border + ';background:' + bg + ';color:' + color + ';font-size:13px;font-weight:800;font-style:italic;line-height:1;cursor:pointer;flex-shrink:0;vertical-align:middle;">i</span>';
+}
+window.csToggleRateInfo = function (ev) {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    var existing = document.getElementById('csRateInfoPop');
+    if (existing) { existing.remove(); return; }
+    var pop = document.createElement('div');
+    pop.id = 'csRateInfoPop';
+    pop.style.cssText = 'position:fixed;z-index:10050;max-width:340px;background:var(--bg-card);color:var(--t1);border:1px solid var(--border);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.28);padding:14px 16px;font-size:13px;line-height:1.45;';
+    var x = ev && ev.clientX ? Math.min(ev.clientX, window.innerWidth - 360) : 80;
+    var y = ev && ev.clientY ? Math.min(ev.clientY + 12, window.innerHeight - 220) : 80;
+    pop.style.left = x + 'px';
+    pop.style.top = y + 'px';
+    pop.innerHTML = '<div style="font-weight:800;margin-bottom:8px;">Completion rate</div>' +
+        '<div style="margin-bottom:6px;">Finished work counts, whatever the outcome:</div>' +
+        '<div style="color:#10b981;font-weight:700;">Completed, Not applicable, Declined, No show, Unreachable</div>' +
+        '<div style="margin:8px 0 6px;">Still open, so they stay out of the rate:</div>' +
+        '<div style="color:#ef4444;font-weight:700;">In progress, Pending, Overdue, Failed</div>' +
+        '<div style="margin-top:8px;color:var(--t3);font-size:12px;">Rate = finished ÷ total reviews in this view. Overdue is a late Pending or In progress review, so it is counted once, as not finished.</div>';
+    document.body.appendChild(pop);
+    setTimeout(function () {
+        function close(e) {
+            if (pop.contains(e.target)) return;
+            pop.remove();
+            document.removeEventListener('click', close, true);
+        }
+        document.addEventListener('click', close, true);
+    }, 0);
+};
 
 // ─── KPIs (v2 — includes Unreachable) ─────────────────────────────────────────
 function csRenderKPIs() {
     const reviews = csGetDashboardReviewsFiltered({ searchT: '', ignoreTileFilter: true });
-    const { total, completed, inProgress: inProg, pending, declined, noShow, unreachable, failed, notApplicable, overdue, rate } = csReviewStatusCounts(reviews);
+    const { total, completed, inProgress: inProg, pending, declined, noShow, unreachable, failed, notApplicable, overdue, done, rate } = csReviewStatusCounts(reviews);
     const tlPending = reviews.filter(function (r) { return csGetTLValidationMeta(r).pending; }).length;
     const showTLKpi = CS_ACTIVE_TAB === 'QSR' && (CS_USER_CONTEXT.role === 'SD' || CS_USER_CONTEXT.role === 'LM');
     const tileStyle = 'cursor:pointer;';
@@ -1090,16 +1289,21 @@ function csRenderKPIs() {
         <div class="stat-card" data-cs-filter="total" onclick="csSetStatusFilter(null)" style="${tileStyle}">
             <div class="stat-label">Total reviews</div>
             <div class="stat-value">${total}</div>
-            <div class="stat-subtitle">${rate}% completed</div>
+            <div class="stat-subtitle">In this view</div>
             <div class="stat-breakdown">
                 <div class="breakdown-item"><div class="breakdown-label">Completed</div><div class="breakdown-value" style="color:#10b981">${completed}</div></div>
                 <div class="breakdown-item"><div class="breakdown-label">Pending</div><div class="breakdown-value">${pending}</div></div>
             </div>
         </div>
+        <div class="stat-card" data-cs-filter="rate" style="${tileStyle}position:relative;" onclick="csSetStatusFilter(null)">
+            <div class="stat-label">Completion rate</div>
+            <div class="stat-value" style="color:var(--acc);display:flex;align-items:center;gap:8px;">${rate}% ${csRateInfoButton(false)}</div>
+            <div class="stat-subtitle">In this view</div>
+        </div>
         <div class="stat-card" data-cs-filter="Completed" onclick="csSetStatusFilter('Completed')" style="${tileStyle}">
             <div class="stat-label">Completed</div>
             <div class="stat-value" style="color:#10b981">${completed}</div>
-            <div class="stat-subtitle">${rate}% of total</div>
+            <div class="stat-subtitle">${total ? ((completed / total) * 100).toFixed(1) : 0}% of total</div>
         </div>
         <div class="stat-card" data-cs-filter="In Progress" onclick="csSetStatusFilter('In Progress')" style="${tileStyle}">
             <div class="stat-label">In progress</div>
@@ -1163,13 +1367,7 @@ function csEnsureAnalyticsHost() {
         var tableSection = msrqsr.querySelector('.table-section');
         if (tableSection) msrqsr.insertBefore(host, tableSection);
         else msrqsr.appendChild(host);
-        host.innerHTML =
-            '<div style="text-align:center;margin:1rem 0;">' +
-            '<button type="button" class="export-btn" onclick="csToggleCharts()" style="padding:12px 24px;font-size:14px;">' +
-            '<i data-lucide="eye" id="csChartsIcon" style="width:16px;height:16px;display:inline-block;vertical-align:middle;margin-right:6px;"></i>' +
-            '<span id="csChartsBtnText">Show Analytics Charts</span>' +
-            '</button></div>' +
-            '<div id="csAnalyticsSection"></div>';
+        host.innerHTML = '<div id="csAnalyticsSection"></div>';
     }
     var btnText = document.getElementById('csChartsBtnText');
     var icon = document.getElementById('csChartsIcon');
@@ -1209,11 +1407,71 @@ function csRefreshMSRQSRDashboard(options) {
     csApplyFilters(true);
 }
 
+function csRenderDifficultAccounts(limit) {
+    var host = document.getElementById('csDifficultAccounts');
+    if (!host) return;
+    var reviews = csGetDashboardReviewsFiltered({ searchT:'' });
+    var accountStats = [...new Set(reviews.map(function (r) { return r.accountCode; }))].map(function (code) {
+        var acctReviews = reviews.filter(function (r) { return r.accountCode === code; });
+        var acct = CS_ACCOUNTS.find(function (a) { return a.code === code; });
+        var failures = acctReviews.filter(function (r) { return ['Customer Declined','Unreachable','No Show','Failed'].indexOf(r.status) >= 0; }).length;
+        var attempts = acctReviews.reduce(function (sum, r) {
+            return sum + (r.attempt1Date ? 1 : 0) + (r.attempt2Date ? 1 : 0) + (r.attempt3Date ? 1 : 0);
+        }, 0);
+        return { code: code, customer: acct ? acct.customer : code, sm: acct ? acct.sm : '', failures: failures, attempts: attempts, total: acctReviews.length };
+    }).filter(function (s) { return s.failures > 0 || s.attempts > 0; })
+      .sort(function (a, b) { return b.failures - a.failures || b.attempts - a.attempts; })
+      .slice(0, limit);
+    if (!accountStats.length) {
+        host.innerHTML = '<div style="text-align:center;padding:20px;color:var(--t3);">No difficult accounts in this view</div>';
+        return;
+    }
+    host.innerHTML = '<div style="display:flex;flex-direction:column;gap:8px;padding:8px 0;">' +
+        accountStats.map(function (s, i) {
+            return '<div style="display:flex;align-items:center;gap:14px;padding:10px 14px;background:rgba(239,68,68,0.06);border-radius:10px;border:1px solid rgba(239,68,68,0.15);">' +
+                '<div style="width:28px;height:28px;border-radius:50%;background:#ef444422;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:.8rem;color:#ef4444;flex-shrink:0;">' + (i + 1) + '</div>' +
+                '<div style="flex:1;min-width:0;"><div style="font-size:.88rem;font-weight:700;color:var(--t1);">' + s.code + '</div>' +
+                '<div style="font-size:.75rem;color:var(--t3);">' + s.customer + ' · ' + s.sm + '</div></div>' +
+                '<div style="text-align:center;min-width:60px;"><div style="font-size:.65rem;color:var(--t3);font-weight:700;text-transform:uppercase;">Failures</div><div style="font-size:1.1rem;font-weight:900;color:#ef4444;">' + s.failures + '</div></div>' +
+                '<div style="text-align:center;min-width:60px;"><div style="font-size:.65rem;color:var(--t3);font-weight:700;text-transform:uppercase;">Attempts</div><div style="font-size:1.1rem;font-weight:900;color:#f97316;">' + s.attempts + '</div></div>' +
+                '<div style="text-align:center;min-width:60px;"><div style="font-size:.65rem;color:var(--t3);font-weight:700;text-transform:uppercase;">Total</div><div style="font-size:1.1rem;font-weight:900;color:var(--t2);">' + s.total + '</div></div></div>';
+        }).join('') + '</div>';
+}
+window.csSetDifficultLimit = function (n) {
+    CS_DIFFICULT_LIMIT = n === 10 ? 10 : 5;
+    csRenderDifficultAccounts(CS_DIFFICULT_LIMIT);
+    var b5 = document.getElementById('csDifficultBtn5');
+    var b10 = document.getElementById('csDifficultBtn10');
+    if (b5) b5.className = CS_DIFFICULT_LIMIT === 5 ? 'export-btn' : 'reset-btn';
+    if (b10) b10.className = CS_DIFFICULT_LIMIT === 10 ? 'export-btn' : 'reset-btn';
+};
 function csRenderAnalytics() {
     if (CS_ACTIVE_TAB === 'HC') return;
     csEnsureAnalyticsHost();
     var section = document.getElementById('csAnalyticsSection');
     if (!section) return;
+    var keepHistory = document.getElementById('csAccHistoryResult') ? document.getElementById('csAccHistoryResult').innerHTML : '';
+    var keepInput = document.getElementById('csAccHistoryInput') ? document.getElementById('csAccHistoryInput').value : '';
+    section.innerHTML =
+        '<div class="chart-card" style="margin-bottom:1rem;">' +
+        '<h3 class="chart-title"><i data-lucide="search" style="width:15px;height:15px;display:inline-block;vertical-align:middle;margin-right:6px;"></i>Account History Search</h3>' +
+        '<div style="display:flex;gap:10px;align-items:center;margin-bottom:1rem;">' +
+        '<input type="text" id="csAccHistoryInput" placeholder="Enter account code..." value="' + String(keepInput).replace(/"/g, '&quot;') + '" ' +
+        'style="flex:1;padding:10px 14px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;background:var(--bg-input);color:var(--t1);" ' +
+        'onkeydown="if(event.key===\'Enter\')csSearchAccountHistory()">' +
+        '<button type="button" class="export-btn" onclick="csSearchAccountHistory()" style="padding:10px 20px;font-size:13px;">Search</button>' +
+        '<button type="button" class="reset-btn" onclick="csClearAccountHistory()" style="padding:10px 16px;font-size:13px;">Clear</button></div>' +
+        '<div id="csAccHistoryResult">' + keepHistory + '</div></div>' +
+        '<div class="chart-card" style="margin-bottom:1rem;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:.75rem;">' +
+        '<h3 class="chart-title" style="margin:0;"><i data-lucide="alert-circle" style="width:15px;height:15px;display:inline-block;vertical-align:middle;margin-right:6px;color:#ef4444;"></i>Most difficult accounts</h3>' +
+        '<div style="display:flex;gap:8px;">' +
+        '<button type="button" id="csDifficultBtn5" class="' + (CS_DIFFICULT_LIMIT === 5 ? 'export-btn' : 'reset-btn') + '" onclick="csSetDifficultLimit(5)" style="padding:6px 12px;font-size:12px;">Top 5</button>' +
+        '<button type="button" id="csDifficultBtn10" class="' + (CS_DIFFICULT_LIMIT === 10 ? 'export-btn' : 'reset-btn') + '" onclick="csSetDifficultLimit(10)" style="padding:6px 12px;font-size:12px;">Top 10</button>' +
+        '</div></div><div id="csDifficultAccounts"></div></div>';
+    csRenderDifficultAccounts(CS_DIFFICULT_LIMIT);
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
     const reviews = csGetDashboardReviewsFiltered({ searchT:'' });
     const months  = [...new Set(reviews.map(r => r.period))].sort().slice(-6);
     const byStatus = ['Completed','In Progress','Pending','Overdue','Customer Declined','Unreachable','Failed'].map(s => ({
@@ -1438,10 +1696,10 @@ function csMakeLMTile(lm, reviews, isSelected) {
         </div>
         <div class="lm-revenue">
             <div class="lm-revenue-label">Completion rate</div>
-            <div class="lm-revenue-count">${s.rate}%</div>
+            <div class="lm-revenue-count" style="display:flex;align-items:center;gap:8px;">${s.rate}% ${csRateInfoButton(true)}</div>
             <div class="lm-revenue-breakdown">
                 <div class="lm-revenue-item"><div class="lm-revenue-item-label">Overdue</div><div class="lm-revenue-item-value" style="color:#fca5a5">${s.overdue}</div></div>
-                <div class="lm-revenue-item"><div class="lm-revenue-item-label">Done / Total</div><div class="lm-revenue-item-value">${s.completed} / ${s.total}</div></div>
+                <div class="lm-revenue-item"><div class="lm-revenue-item-label">Completed / Total</div><div class="lm-revenue-item-value">${s.completed} / ${s.total}</div></div>
             </div>
         </div>
         <div class="lm-progress-section">
@@ -1470,7 +1728,7 @@ function csMakeSMRow(sm, reviews, index, isSelected) {
         <div class="stat-col"><div class="stat-label">No show</div><div class="stat-value" style="color:#b45309">${s.noShow}</div></div>
         <div class="stat-col"><div class="stat-label">Unreachable</div><div class="stat-value" style="color:var(--danger)">${s.unreachable}</div></div>
         <div class="stat-col"><div class="stat-label">Failed</div><div class="stat-value" style="color:var(--danger)">${s.failed}</div></div>
-        <div class="stat-col"><div class="stat-label">Rate</div><div class="stat-value" style="color:var(--acc)">${s.rate}%</div></div>
+        <div class="stat-col"><div class="stat-label">Rate</div><div class="stat-value" style="color:var(--acc);display:flex;align-items:center;gap:6px;">${s.rate}% ${csRateInfoButton(false)}</div></div>
         <div class="progress-bar-col">
             <div class="progress-label">Completion: ${s.rate}%</div>
             <div class="progress-bar"><div class="progress-fill" style="width:${Math.min(s.rate,100)}%"></div></div>
@@ -1782,6 +2040,8 @@ window.csApplyFilters = function (skipCharts) {
                 transferPending: account.requestType === 'Transfer' && account.requestStatus === 'Transfer_Pending',
                 proposedTeam: account.proposedTeam || '',
                 status:review.status, dueDate:review.dueDate||'-',
+                startedOn: csFormatStamp(review.startedOn) || '-',
+                completedOn: csFormatStamp(review.completedOn) || '-',
                 reviewId:review.id,
                 tlValidationStatus: tlMeta.status,
                 tlValidationUpdatedBy: review.tl_validation_updated_by || '-',
@@ -1971,6 +2231,8 @@ function csInitGrid(rowData) {
         { field:'status',           headerName:'Status',            width:165,
           cellRenderer: p=>`<span class="cs-status-badge ${statusMap[p.value]||'cs-badge-pending'}">${statusIcon(p.value)} ${p.value}</span>` },
         { field:'dueDate',          headerName:'Due date',          width:110 },
+        { field:'startedOn',        headerName:'Started',            width:150 },
+        { field:'completedOn',      headerName:'Completed on',       width:150 },
         { field:'attempt1Date',     headerName:'Att.1 date',        width:115, cellRenderer: p=>p.value&&p.value!=='-'?`📅 ${p.value}`:dash(p.value) },
         { field:'eventRef1',        headerName:'Att.1 ref',         width:120, cellRenderer: p=>dash(p.value) },
         { field:'reachable1',       headerName:'Reachable 1',       width:110, cellRenderer: p=>reachBadge(p.value) },
@@ -2673,7 +2935,7 @@ const eligibility     = document.getElementById('csEligibilityVal')?.value || ''
     const lmAttended      = document.getElementById('csLMAttendedVal')?.value  || '';
     const reviewMode      = document.getElementById('csReviewModeVal')?.value  || '';
 
-// If not eligible — save eligibility fields only, no attempt processing
+// If not eligible — save eligibility fields only, no attempt processing. No attachment required.
 if (eligibility === 'No') {
     if (!eligibilityReason.trim()) { alert('Please provide a reason for ineligibility.'); return; }
     try {
@@ -2685,6 +2947,7 @@ if (eligibility === 'No') {
             Eligibility_Reason:   eligibilityReason,
             Review_Status:        'Not Applicable'
         };
+        await csApplyReviewClock(body, reviewId, 'Not Applicable', false);
         const res = await fetch(CS_SP_URL + `/_api/web/lists/getbytitle('${CS_REVIEWS_LIST}')/items(${reviewId})`, {
             method: 'POST',
             headers: { 'Accept':'application/json;odata=verbose','Content-Type':'application/json;odata=verbose','X-RequestDigest':digest,'X-HTTP-Method':'MERGE','If-Match':'*' },
@@ -2780,7 +3043,7 @@ if (agreedDateObj <= today) {
         newStatus = 'Unreachable';
     }
   // ── PACK VALIDATION ──
-    const terminalStatuses = ['Completed','Customer Declined','Unreachable','No Show','Failed'];
+    const terminalStatuses = ['Completed','Customer Declined','Unreachable','No Show'];
     if (terminalStatuses.includes(newStatus)) {
         const existingAtts = await csGetAttachments(reviewId);
         if (existingAtts.length === 0 && packFiles.length === 0) {
@@ -2814,6 +3077,7 @@ if (agreedDateObj <= today) {
             Customer_Eligibility:   eligibility || 'Yes',
             Eligibility_Reason:     eligibilityReason
         };
+        await csApplyReviewClock(body, reviewId, newStatus, !!(a1Date || a2Date || a3Date));
 
         const res = await fetch(CS_SP_URL + `/_api/web/lists/getbytitle('${CS_REVIEWS_LIST}')/items(${reviewId})`, {
             method: 'POST',
@@ -2910,8 +3174,25 @@ window.csSaveTLValidation = async function (event) {
     }
 };
 
+function csIsCallCentreTeam(team) {
+    var n = String(team || '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return n === 'call centre' || n === 'call center';
+}
+async function csApplyReviewClock(body, reviewId, newStatus, hasAttempt) {
+    var review = CS_REVIEWS.find(function (r) { return String(r.id) === String(reviewId); }) || {};
+    var nowIso = new Date().toISOString();
+    var started = review.startedOn || '';
+    var completed = review.completedOn || '';
+    if (hasAttempt && !started) started = nowIso;
+    if (CS_FINISHED_STATUSES.indexOf(newStatus) >= 0 && !completed) completed = nowIso;
+    var baseNotes = body.Review_Notes != null ? body.Review_Notes : (review.reviewNotes || '');
+    body.Review_Notes = csPackReviewMeta(baseNotes, started, completed);
+    review.startedOn = started;
+    review.completedOn = completed;
+}
 window.csCloseReviewsOnTransfer = async function (accountCode, fromTeam, toTeam) {
-    const oldType = fromTeam === 'DSM' ? 'MSR' : 'QSR';
+    var toCallCentre = csIsCallCentreTeam(toTeam);
+    const oldType = fromTeam === 'DSM' ? 'MSR' : (csIsCallCentreTeam(fromTeam) ? null : 'QSR');
     const openStatuses = ['Pending', 'In Progress'];
 
     try {
@@ -2926,8 +3207,10 @@ window.csCloseReviewsOnTransfer = async function (accountCode, fromTeam, toTeam)
         if (!res.ok) throw new Error('Failed to load reviews for transfer closure');
         const data = await res.json();
         const reviews = (data.d.results || []).filter(function (item) {
+            if (!openStatuses.includes(item.Review_Status || '')) return false;
+            if (toCallCentre) return true;
             const reviewType = item.Review_Type || 'MSR';
-            return reviewType === oldType && openStatuses.includes(item.Review_Status || '');
+            return !!oldType && reviewType === oldType;
         });
         if (!reviews.length) return;
 
@@ -2935,7 +3218,8 @@ window.csCloseReviewsOnTransfer = async function (accountCode, fromTeam, toTeam)
         const stamp = new Date().toLocaleDateString('en-GB');
         for (const item of reviews) {
             const existingNotes = item.Review_Notes || '';
-            const note = (existingNotes.trim() + '\n[Auto-closed on transfer ' + fromTeam + ' → ' + toTeam + ' on ' + stamp + ']').trim();
+            const meta = csUnpackReviewMeta(existingNotes);
+            const note = csPackReviewMeta((meta.notes + '\n[Auto-closed on transfer ' + fromTeam + ' → ' + toTeam + ' on ' + stamp + ']').trim(), meta.started, meta.completed || new Date().toISOString());
             const body = {
                 __metadata: { type: 'SP.Data.MSR_x005f_QSR_x005f_ReviewsListItem' },
                 Review_Status: 'Not Applicable',
@@ -3484,17 +3768,41 @@ function csRenderHCCharts() {
         }
     }
 }
-window.csSearchAccountHistory = function() {
+window.csSearchAccountHistory = async function() {
     const code = (document.getElementById('csAccHistoryInput')?.value || '').trim();
     const el = document.getElementById('csAccHistoryResult');
     if (!el) return;
     if (!code) { el.innerHTML = '<div style="color:var(--t3);font-size:13px;">Please enter an account code.</div>'; return; }
+    try {
+        var variants = (typeof window.smAccountCodeVariants === 'function') ? window.smAccountCodeVariants(code) : [code];
+        for (var i = 0; i < variants.length; i++) {
+            await csFetchReviews("Account_Code eq '" + String(variants[i]).replace(/'/g, "''") + "'");
+        }
+    } catch (err) { console.warn('[CS] history fetch', err); }
 
-    const acct = CS_ACCOUNTS.find(a => a.code === code);
-    if (!acct) { el.innerHTML = `<div style="padding:12px;background:rgba(239,68,68,0.08);border-radius:8px;color:#ef4444;font-size:13px;">Account <strong>${code}</strong> not found.</div>`; return; }
+    var acct = CS_ACCOUNTS.find(a => a.code === code) || CS_ACCOUNTS.find(function (a) {
+        var vars = (typeof window.smAccountCodeVariants === 'function') ? window.smAccountCodeVariants(code) : [code];
+        return vars.indexOf(a.code) >= 0;
+    });
+    if (!acct) {
+        var anyReview = CS_REVIEWS.find(function (r) {
+            var vars = (typeof window.smAccountCodeVariants === 'function') ? window.smAccountCodeVariants(code) : [code];
+            return vars.indexOf(r.accountCode) >= 0 || r.accountCode === code;
+        });
+        if (!anyReview) { el.innerHTML = `<div style="padding:12px;background:rgba(239,68,68,0.08);border-radius:8px;color:#ef4444;font-size:13px;">Account <strong>${code}</strong> not found.</div>`; return; }
+        acct = { code: anyReview.accountCode, customer: '', sm: '', team: '' };
+    }
 
-    const reviews = CS_REVIEWS.filter(r => r.accountCode === code).sort((a, b) => a.period > b.period ? -1 : 1);
-    const hcs = CS_HEALTH_CHECKS.filter(h => h.accountCode === code).sort((a, b) => a.date > b.date ? -1 : 1);
+    var historyCodes = {};
+    function addHistoryCodes(value) {
+        var list = (typeof window.smAccountCodeVariants === 'function') ? window.smAccountCodeVariants(value) : [value];
+        list.forEach(function (v) { if (v) historyCodes[v] = true; });
+    }
+    addHistoryCodes(code);
+    addHistoryCodes(acct.code);
+    historyCodes = Object.keys(historyCodes);
+    const reviews = CS_REVIEWS.filter(r => historyCodes.indexOf(r.accountCode) >= 0).sort((a, b) => a.period > b.period ? -1 : 1);
+    const hcs = CS_HEALTH_CHECKS.filter(h => historyCodes.indexOf(h.accountCode) >= 0).sort((a, b) => a.date > b.date ? -1 : 1);
 
     const statusColor = s => ({'Completed':'#10b981','Customer Declined':'#D85A30','Unreachable':'#dc2626','No Show':'#b45309','Failed':'#dc2626','In Progress':'#f59e0b','Pending':'#6b7280'})[s] || '#6b7280';
     const statusBg = s => ({'Completed':'rgba(16,185,129,0.1)','Customer Declined':'rgba(216,90,48,0.1)','Unreachable':'rgba(220,38,38,0.1)','No Show':'rgba(180,83,9,0.1)','Failed':'rgba(220,38,38,0.1)','In Progress':'rgba(245,158,11,0.1)','Pending':'rgba(107,114,128,0.1)'})[s] || 'rgba(107,114,128,0.1)';
@@ -3517,6 +3825,8 @@ window.csSearchAccountHistory = function() {
                 <div style="flex:1;">
                     <span style="display:inline-block;padding:2px 10px;border-radius:20px;font-size:.72rem;font-weight:700;background:${statusBg(r.status)};color:${statusColor(r.status)};border:1px solid ${statusColor(r.status)}44;">${r.status}</span>
                     ${r.agreedDate ? `<span style="font-size:.72rem;color:var(--t3);margin-left:8px;">📅 ${r.agreedDate}</span>` : ''}
+                    ${r.startedOn ? `<span style="font-size:.72rem;color:var(--t3);margin-left:8px;">Started ${csFormatStamp(r.startedOn)}</span>` : ''}
+                    ${r.completedOn ? `<span style="font-size:.72rem;color:var(--t3);margin-left:8px;">Completed ${csFormatStamp(r.completedOn)}</span>` : ''}
                 </div>
                 <div style="font-size:.72rem;color:var(--t3);">${attempts} attempt${attempts !== 1 ? 's' : ''}</div>
                 ${r.reviewNotes ? `<div style="font-size:.72rem;color:var(--t2);max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${r.reviewNotes}">${r.reviewNotes}</div>` : ''}
@@ -3659,7 +3969,7 @@ window.csAutoCreateReviews = async function () {
 
         for (const account of CS_ACCOUNTS) {
             if (account.serviceRequired !== 'True') { skipped++; continue; }
-            if (account.team === 'Call Center')      { skipped++; continue; }
+            if (csIsCallCentreTeam(account.team)) { skipped++; continue; }
 
             const isDSM = account.team === 'DSM';
             const isTSM = ['TSM_ME','TSM_SE'].includes(account.team);
@@ -3792,7 +4102,7 @@ window.csExportToExcel = function () {
     const includeTL = CS_ACTIVE_TAB === 'QSR';
     const headers = [
         'S.No', 'Type', 'Period', 'Account', 'Customer', 'Team', 'Service Manager', 'Line Manager',
-        'POC Name', 'POC Contact', 'Status', 'Due Date', 'Actual Review Date',
+        'POC Name', 'POC Contact', 'Status', 'Due Date', 'Started', 'Completed On', 'Actual Review Date',
         'Eligibility', 'Eligibility Reason',
         'Attempt 1 Date', 'Att.1 Ref', 'Reachable 1', 'Att.1 Notes',
         'Attempt 2 Date', 'Att.2 Ref', 'Reachable 2', 'Att.2 Notes',
@@ -3828,6 +4138,8 @@ window.csExportToExcel = function () {
             a.pocContact,
             r.status,
             r.dueDate || '-',
+            csFormatStamp(r.startedOn) || '-',
+            csFormatStamp(r.completedOn) || '-',
             r.reviewDate || '-',
             r.eligibility || '-',
             r.eligibilityReason || '-',
@@ -4183,7 +4495,8 @@ function csMapHealthCheckItem(i) {
     };
 }
 
-async function csFetchHealthChecks() {
+async function csFetchHealthChecks(force) {
+    if (!force && CS_ACTIVE_TAB !== 'HC') return;
     try {
         var selects = [
             "ID,Title,Account_Code,HC_Date,Notes,Customer_Reachable,Event_Ref,Interaction_Type",
@@ -4446,7 +4759,7 @@ window.csHCFilterAccounts = function(query) {
         if (!res.ok) throw new Error('Save failed');
         alert('✅ Health check saved!');
         document.getElementById('csHCModal').style.display = 'none';
-        await csFetchHealthChecks();
+        await csFetchHealthChecks(true);
         csRefreshHCDashboard();
     } catch(err) { csHideLoading(); alert('❌ ' + err.message); }
 };
