@@ -10960,6 +10960,61 @@ else if (sectionId === 'portalAnalyticsView') {
             return window._SM_LIST_GUID;
         }
 
+        async function smGetListGuidFor(listTitle) {
+            var cacheName = listTitle === SP_LIST ? '_SM_LIST_GUID' : ('_SM_LIST_GUID_' + listTitle);
+            if (window[cacheName]) return window[cacheName];
+            const url = SP_URL + "/_api/web/lists/getbytitle('" + String(listTitle).replace(/'/g, "''") + "')?$select=Id";
+            const res = await fetch(url, {
+                headers: { 'Accept': 'application/json;odata=verbose' },
+                credentials: 'include'
+            });
+            if (!res.ok) throw new Error('Could not resolve SharePoint list ID');
+            const data = await res.json();
+            window[cacheName] = data.d.Id;
+            return window[cacheName];
+        }
+
+        window.smShowItemHistoryForList = async function (listTitle, itemId, heading, transferNotes) {
+            const modal = document.getElementById('editHistoryModal');
+            const body = document.getElementById('editHistoryModalBody');
+            const title = document.getElementById('editHistoryModalTitle');
+            if (!modal || !body) return;
+            if (!itemId) { alert('This account has no SharePoint item to show history for.'); return; }
+
+            title.textContent = heading || '';
+            body.innerHTML = '<div style="text-align:center;padding:40px;"><i data-lucide="loader" style="width:24px;height:24px;animation:spin 1s linear infinite;"></i><div style="margin-top:12px;font-size:13px;color:var(--t3);">Loading version history...</div></div>';
+            modal.style.display = 'flex';
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+
+            try {
+                const listGuid = await smGetListGuidFor(listTitle);
+                const pageUrl = SP_URL + '/_layouts/15/Versions.aspx?list=' + encodeURIComponent(listGuid) + '&ID=' + itemId;
+                const res = await fetch(pageUrl, { credentials: 'include' });
+                if (!res.ok) throw new Error('Failed to load version history page (' + res.status + ')');
+                const html = await res.text();
+                let entries = smParseVersionsPageHtml(html);
+                if (!entries.length) entries = smParseVersionsPageHtmlFallback(new DOMParser().parseFromString(html, 'text/html'));
+                smRenderItemHistoryTimeline(entries, body);
+                if (transferNotes) {
+                    var note = String(transferNotes).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    body.insertAdjacentHTML('afterbegin',
+                        '<div class="sm-history-card" style="margin-bottom:12px;">' +
+                        '<div class="sm-history-card-head"><div style="font-size:13px;font-weight:700;color:var(--t1);">Transfer history</div></div>' +
+                        '<pre style="margin:0;padding:14px 16px;white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.7;color:var(--t1);">' + note + '</pre></div>');
+                }
+            } catch (err) {
+                console.error('[smShowItemHistoryForList]', err);
+                var openLink = '';
+                try {
+                    var listGuid = await smGetListGuidFor(listTitle);
+                    openLink = SP_URL + '/_layouts/15/Versions.aspx?list=' + encodeURIComponent(listGuid) + '&ID=' + itemId;
+                } catch (e) {}
+                body.innerHTML = '<div style="color:#ef4444;padding:16px;line-height:1.5;">Error loading item history: ' + err.message +
+                    (openLink ? '<div style="margin-top:12px;"><a href="' + openLink + '" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600;">Open SharePoint Version History</a></div>' : '') +
+                    '</div>';
+            }
+        };
+
         async function smShowItemHistory() {
             const account = EDIT_ACCOUNT_DATA;
             const code = account && account.code;
@@ -12632,7 +12687,7 @@ else if (sectionId === 'portalAnalyticsView') {
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/repeated-calls.js?v=1.9.24"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/rnps.js"></script>
   <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/semailbox.js"></script>
-  <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/tsm-se.js?v=tsmse6"></script>
+  <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/tsm-se.js?v=tsmse7"></script>
     <script>
     </script>
 </body>
