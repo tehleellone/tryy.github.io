@@ -388,27 +388,22 @@ if (document.readyState === 'loading') {
             submitBtn.innerHTML = '<i data-lucide="loader" style="width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin-right: 6px; animation: spin 1s linear infinite;"></i>Submitting...';
 
             const tData = TRANSFER_ACCOUNT_DATA || {};
-            if (typeof window.smFindDuplicateAccount === 'function') {
-                try {
-                    var duplicateHit = await window.smFindDuplicateAccount(tData.code, {
-                        ignoreCode: tData.code,
-                        ignoreWhere: tData.fromTsmSe ? 'TSM_SE' : 'Service Management'
-                    });
-                    if (duplicateHit) {
-                        if (typeof window.smShowDuplicateAccountModal === 'function') {
-                            window.smShowDuplicateAccountModal(duplicateHit, { context: 'transfer' });
-                        } else if (typeof window.smEnsureDuplicateAccountModal === 'function') {
-                            window.smEnsureDuplicateAccountModal();
-                            window.smShowDuplicateAccountModal(duplicateHit, { context: 'transfer' });
-                        }
-                        submitBtn.disabled = false;
-                        submitBtn.innerHTML = '<i data-lucide="send" style="width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i>Submit Transfer Request';
-                        if (typeof lucide !== 'undefined') lucide.createIcons();
-                        return;
+            try {
+                var teamConflict = await transferFindConflictOnProposedTeam(tData.code, newTeam, tData);
+                if (teamConflict) {
+                    if (typeof window.smShowDuplicateAccountModal === 'function') {
+                        window.smShowDuplicateAccountModal(teamConflict, {
+                            context: 'transfer-proposed-team',
+                            proposedTeam: transferCanonicalTeam(newTeam)
+                        });
                     }
-                } catch (dupErr) {
-                    console.warn('[Transfer] duplicate check', dupErr);
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = '<i data-lucide="send" style="width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i>Submit Transfer Request';
+                    if (typeof lucide !== 'undefined') lucide.createIcons();
+                    return;
                 }
+            } catch (teamDupErr) {
+                console.warn('[Transfer] proposed-team duplicate check', teamDupErr);
             }
             if (tData.fromTsmSe) {
                 transferCheckOpenTransfer(tData.code).then(function (open) {
@@ -1629,6 +1624,69 @@ function transferBuildMainMonthPayloadFromSeRow(seRow) {
 
 function transferSafeCode(code) {
     return String(code || '').trim().replace(/'/g, "''");
+}
+
+async function transferFindConflictOnProposedTeam(code, proposedTeam, tData) {
+    tData = tData || {};
+    var team = transferCanonicalTeam(proposedTeam);
+    if (!code || !team) return null;
+    var variants = (typeof window.smAccountCodeVariants === 'function')
+        ? window.smAccountCodeVariants(code) : [String(code).trim()];
+    variants = variants.filter(Boolean);
+    if (!variants.length) return null;
+    var titleOr = variants.map(function (v) { return "Title eq '" + transferSafeCode(v) + "'"; }).join(' or ');
+
+    if (team === 'TSM_SE') {
+        var urlT = SP_URL + "/_api/web/lists/getbytitle('TSM_SE_Accounts')/items?$select=ID,Title,CustomerName,Team,AccountManager,AccountDirector,ServiceManager,LineManager&$filter=" +
+            encodeURIComponent('(' + titleOr + ')') + '&$top=20';
+        try {
+            var resT = await fetch(urlT, { headers: { Accept: 'application/json;odata=verbose' }, credentials: 'include' });
+            if (!resT.ok) return null;
+            var rowsT = (await resT.json()).d.results || [];
+            for (var i = 0; i < rowsT.length; i++) {
+                var row = rowsT[i];
+                if (tData.fromTsmSe && tData.tsmSeItemId && Number(row.ID) === Number(tData.tsmSeItemId)) continue;
+                return {
+                    Title: row.Title,
+                    Customer_x0020_Name: row.CustomerName || '',
+                    Team: row.Team || 'TSM_SE',
+                    Request_x0020_Status: 'On TSM_SE list',
+                    Account_x0020_Manager: row.AccountManager,
+                    Account_x0020_Director: row.AccountDirector,
+                    Service_x0020_Manager: row.ServiceManager,
+                    Line_x0020_Manager: row.LineManager,
+                    Service_x0020_Director: '',
+                    _where: 'TSM_SE',
+                    _proposedTeam: team
+                };
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    var teamEsc = team.replace(/'/g, "''");
+    var filterSm = '(' + titleOr + ") and Team eq '" + teamEsc + "'";
+    var urlS = SP_URL + "/_api/web/lists/getbytitle('" + SP_LIST + "')/items?$select=ID,Title,Customer_x0020_Name,Team,Request_x0020_Status," +
+        'Account_x0020_Manager/Title,Account_x0020_Director/Title,Service_x0020_Director/Title,' +
+        'Service_x0020_Manager/Title,Line_x0020_Manager/Title&' +
+        '$expand=Account_x0020_Manager,Account_x0020_Director,Service_x0020_Director,Service_x0020_Manager,Line_x0020_Manager&' +
+        '$filter=' + encodeURIComponent(filterSm) + '&$top=20';
+    try {
+        var resS = await fetch(urlS, { headers: { Accept: 'application/json;odata=verbose' }, credentials: 'include' });
+        if (!resS.ok) return null;
+        var rowsS = (await resS.json()).d.results || [];
+        for (var j = 0; j < rowsS.length; j++) {
+            var sm = rowsS[j];
+            if (!tData.fromTsmSe && tData.team && transferNormTeam(sm.Team) === transferNormTeam(tData.team) &&
+                String(sm.Title).trim() === String(code).trim()) {
+                continue;
+            }
+            sm._where = 'Service Management';
+            sm._proposedTeam = team;
+            return sm;
+        }
+    } catch (e2) {}
+    return null;
 }
 
 async function transferCheckOpenTransfer(accountCode) {
