@@ -10216,6 +10216,28 @@ else if (sectionId === 'portalAnalyticsView') {
             return smCleanSpValue(fields.Editor || fields['Modified By'] || fields.Author || '');
         }
 
+        function smFormatListGuidParam(guid) {
+            if (!guid) return guid;
+            var g = String(guid).trim();
+            if (g.charAt(0) !== '{') g = '{' + g + '}';
+            return g;
+        }
+
+        function smEntriesFromTsmParser(tsmEntries) {
+            if (!tsmEntries || !tsmEntries.length) return [];
+            return tsmEntries.map(function (e, idx) {
+                return {
+                    versionLabel: e.version || e.versionLabel,
+                    created: e.modified || e.created,
+                    editor: e.editor,
+                    changes: (e.fields || []).map(function (f) {
+                        return { label: f.label, oldVal: '—', newVal: f.value || '—' };
+                    }),
+                    isCurrent: idx === 0
+                };
+            });
+        }
+
         async function smFetchListItemId(accountCode) {
             const safeCode = String(accountCode || '').replace(/'/g, "''");
             const url = SP_URL + "/_api/web/lists/getbytitle('" + SP_LIST + "')/items?" +
@@ -10230,8 +10252,9 @@ else if (sectionId === 'portalAnalyticsView') {
             return data.d.results[0].ID;
         }
 
-        async function smFetchItemVersions(itemId) {
-            const url = SP_URL + "/_api/web/lists/getbytitle('" + SP_LIST + "')/items(" + itemId + ")/versions";
+        async function smFetchItemVersions(itemId, listTitle) {
+            var list = String(listTitle || SP_LIST).replace(/'/g, "''");
+            const url = SP_URL + "/_api/web/lists/getbytitle('" + list + "')/items(" + itemId + ")/versions";
             const res = await fetch(url, {
                 headers: { 'Accept': 'application/json;odata=verbose' },
                 credentials: 'include'
@@ -10243,9 +10266,10 @@ else if (sectionId === 'portalAnalyticsView') {
             return versions;
         }
 
-        async function smFetchVersionsPageHtml(itemId) {
-            const listGuid = await smGetListGuid();
-            const url = SP_URL + '/_layouts/15/Versions.aspx?list=' + encodeURIComponent(listGuid) + '&ID=' + itemId;
+        async function smFetchVersionsPageHtml(itemId, listTitle) {
+            var list = listTitle || SP_LIST;
+            const listGuid = await smGetListGuidFor(list);
+            const url = SP_URL + '/_layouts/15/Versions.aspx?list=' + encodeURIComponent(smFormatListGuidParam(listGuid)) + '&ID=' + itemId;
             const res = await fetch(url, { credentials: 'include' });
             if (!res.ok) throw new Error('Failed to load version history page (' + res.status + ')');
             return res.text();
@@ -10670,8 +10694,8 @@ else if (sectionId === 'portalAnalyticsView') {
             return changes;
         }
 
-        async function smBuildHistoryChangesViaSoap(itemId, entries) {
-            const listGuid = await smGetListGuid();
+        async function smBuildHistoryChangesViaSoap(itemId, entries, listGuid) {
+            if (!listGuid) listGuid = await smGetListGuid();
             const fieldKeys = Object.keys(SM_HISTORY_FIELDS);
             const fieldHistories = {};
             const allLabels = entries.map(function (e) { return e.versionLabel; });
@@ -10699,13 +10723,14 @@ else if (sectionId === 'portalAnalyticsView') {
             });
         }
 
-        async function smFetchItemFieldsAtVersion(itemId, listGuid, versionNo, viewUrl) {
+        async function smFetchItemFieldsAtVersion(itemId, listGuid, versionNo, viewUrl, listTitle) {
+            var list = listTitle || SP_LIST;
             const urls = [];
             if (viewUrl) urls.push(viewUrl);
             urls.push(
-                SP_URL + '/_layouts/15/listform.aspx?PageType=3&ListId=' + encodeURIComponent(listGuid) +
+                SP_URL + '/_layouts/15/listform.aspx?PageType=3&ListId=' + encodeURIComponent(smFormatListGuidParam(listGuid)) +
                     '&ID=' + itemId + '&VersionNo=' + versionNo,
-                SP_URL + '/Lists/' + encodeURIComponent(SP_LIST) + '/DispForm.aspx?ID=' + itemId + '&VersionNo=' + versionNo
+                SP_URL + '/Lists/' + encodeURIComponent(list) + '/DispForm.aspx?ID=' + itemId + '&VersionNo=' + versionNo
             );
             for (var u = 0; u < urls.length; u++) {
                 try {
@@ -10736,18 +10761,22 @@ else if (sectionId === 'portalAnalyticsView') {
             return changes;
         }
 
-        async function smEnrichVersionEntriesByCompare(itemId, entries) {
-            var soapEntries = await smBuildHistoryChangesViaSoap(itemId, entries);
-            if (soapEntries && soapEntries.some(function (e) { return e.changes && e.changes.length; })) {
-                return soapEntries;
+        async function smEnrichVersionEntriesByCompare(itemId, entries, listTitle) {
+            var list = listTitle || SP_LIST;
+            var listGuid = await smGetListGuidFor(list);
+            var soapEntries = null;
+            if (list === SP_LIST) {
+                soapEntries = await smBuildHistoryChangesViaSoap(itemId, entries, listGuid);
+                if (soapEntries && soapEntries.some(function (e) { return e.changes && e.changes.length; })) {
+                    return soapEntries;
+                }
             }
 
-            const listGuid = await smGetListGuid();
             const snapshots = [];
             for (var i = 0; i < entries.length; i++) {
                 var e = entries[i];
                 var versionNo = e.versionNo || smVersionLabelToNo(e.versionLabel);
-                snapshots.push(await smFetchItemFieldsAtVersion(itemId, listGuid, versionNo, e.viewUrl));
+                snapshots.push(await smFetchItemFieldsAtVersion(itemId, listGuid, versionNo, e.viewUrl, list));
             }
 
             var hasSnapshotData = snapshots.some(function (s) { return Object.keys(s).length > 0; });
@@ -10795,16 +10824,56 @@ else if (sectionId === 'portalAnalyticsView') {
             return entries;
         }
 
-        async function smBuildItemHistoryFromVersionsPage(itemId) {
-            const html = await smFetchVersionsPageHtml(itemId);
+        async function smBuildItemHistoryFromVersionsPage(itemId, listTitle) {
+            var list = listTitle || SP_LIST;
+            const html = await smFetchVersionsPageHtml(itemId, list);
             let entries = smParseVersionsPageHtml(html);
+            if (!entries.length) entries = smParseVersionsPageHtmlFallback(new DOMParser().parseFromString(html, 'text/html'));
+            if (!entries.length && typeof window.tsmSeParseVersionsHtml === 'function') {
+                entries = smEntriesFromTsmParser(window.tsmSeParseVersionsHtml(html));
+            }
             if (!entries.length) throw new Error('No version history found');
-            entries = await smEnrichVersionEntriesByCompare(itemId, entries);
+            entries = await smEnrichVersionEntriesByCompare(itemId, entries, list);
             return entries;
         }
 
-        async function smFetchVersionFields(itemId, versionId) {
-            const textUrl = SP_URL + "/_api/web/lists/getbytitle('" + SP_LIST + "')/items(" + itemId + ")/versions(" + versionId + ")/FieldValuesAsText";
+        async function smBuildItemHistoryEntriesForList(listTitle, itemId) {
+            try {
+                return await smBuildItemHistoryFromVersionsPage(itemId, listTitle);
+            } catch (pageErr) {
+                console.warn('[smBuildItemHistoryEntriesForList] Versions.aspx failed for', listTitle, pageErr);
+            }
+            try {
+                const versions = await smFetchItemVersions(itemId, listTitle);
+                if (!versions.length) return [];
+
+                const fieldSets = await Promise.all(versions.map(function (v) {
+                    return smFetchVersionFields(itemId, v.ID, listTitle);
+                }));
+
+                return versions.map(function (v, idx) {
+                    const fields = fieldSets[idx] || {};
+                    const olderFields = idx < versions.length - 1 ? (fieldSets[idx + 1] || {}) : null;
+                    const changes = olderFields ? smCompareVersionFields(fields, olderFields) : smInitialVersionChanges(fields);
+                    let editor = smEditorFromFields(fields);
+                    if (!editor && v.Editor && typeof v.Editor === 'object' && v.Editor.Title) editor = v.Editor.Title;
+                    return {
+                        versionId: v.ID,
+                        versionLabel: smHistoryVersionLabel(v),
+                        created: v.Created,
+                        editor: editor,
+                        changes: changes,
+                        isCurrent: idx === 0
+                    };
+                });
+            } catch (restErr) {
+                throw new Error('Could not load version history from SharePoint');
+            }
+        }
+
+        async function smFetchVersionFields(itemId, versionId, listTitle) {
+            var list = String(listTitle || SP_LIST).replace(/'/g, "''");
+            const textUrl = SP_URL + "/_api/web/lists/getbytitle('" + list + "')/items(" + itemId + ")/versions(" + versionId + ")/FieldValuesAsText";
             try {
                 const res = await fetch(textUrl, {
                     headers: { 'Accept': 'application/json;odata=verbose' },
@@ -10819,7 +10888,7 @@ else if (sectionId === 'portalAnalyticsView') {
                 console.warn('[smFetchVersionFields] FieldValuesAsText failed', e);
             }
 
-            const rawUrl = SP_URL + "/_api/web/lists/getbytitle('" + SP_LIST + "')/items(" + itemId + ")/versions(" + versionId + ")";
+            const rawUrl = SP_URL + "/_api/web/lists/getbytitle('" + list + "')/items(" + itemId + ")/versions(" + versionId + ")";
             const rawRes = await fetch(rawUrl, {
                 headers: { 'Accept': 'application/json;odata=verbose' },
                 credentials: 'include'
@@ -10998,13 +11067,7 @@ else if (sectionId === 'portalAnalyticsView') {
             if (typeof lucide !== 'undefined') lucide.createIcons();
 
             try {
-                const listGuid = await smGetListGuidFor(listTitle);
-                const pageUrl = SP_URL + '/_layouts/15/Versions.aspx?list=' + encodeURIComponent(listGuid) + '&ID=' + itemId;
-                const res = await fetch(pageUrl, { credentials: 'include' });
-                if (!res.ok) throw new Error('Failed to load version history page (' + res.status + ')');
-                const html = await res.text();
-                let entries = smParseVersionsPageHtml(html);
-                if (!entries.length) entries = smParseVersionsPageHtmlFallback(new DOMParser().parseFromString(html, 'text/html'));
+                const entries = await smBuildItemHistoryEntriesForList(listTitle, itemId);
                 smRenderItemHistoryTimeline(entries, body);
                 if (transferNotes) {
                     var note = String(transferNotes).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -11018,7 +11081,7 @@ else if (sectionId === 'portalAnalyticsView') {
                 var openLink = '';
                 try {
                     var listGuid = await smGetListGuidFor(listTitle);
-                    openLink = SP_URL + '/_layouts/15/Versions.aspx?list=' + encodeURIComponent(listGuid) + '&ID=' + itemId;
+                    openLink = SP_URL + '/_layouts/15/Versions.aspx?list=' + encodeURIComponent(smFormatListGuidParam(listGuid)) + '&ID=' + itemId;
                 } catch (e) {}
                 body.innerHTML = '<div style="color:#ef4444;padding:16px;line-height:1.5;">Error loading item history: ' + err.message +
                     (openLink ? '<div style="margin-top:12px;"><a href="' + openLink + '" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600;">Open SharePoint Version History</a></div>' : '') +
@@ -11055,7 +11118,7 @@ else if (sectionId === 'portalAnalyticsView') {
                     var itemId = account.spItemId;
                     if (!itemId) itemId = await smFetchListItemId(code);
                     var listGuid = await smGetListGuid();
-                    openLink = SP_URL + '/_layouts/15/Versions.aspx?list=' + encodeURIComponent(listGuid) + '&ID=' + itemId;
+                    openLink = SP_URL + '/_layouts/15/Versions.aspx?list=' + encodeURIComponent(smFormatListGuidParam(listGuid)) + '&ID=' + itemId;
                 } catch (e) {}
                 body.innerHTML = '<div style="color:#ef4444;padding:16px;line-height:1.5;">Error loading item history: ' + err.message +
                     '<div style="font-size:12px;color:var(--t3);margin-top:8px;">On-prem SharePoint may not expose the REST /versions API. Versioning must be enabled on the Service Manager Request list.</div>' +
@@ -12698,7 +12761,7 @@ else if (sectionId === 'portalAnalyticsView') {
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/repeated-calls.js?v=1.9.24"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/rnps.js"></script>
   <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/semailbox.js"></script>
-  <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/tsm-se.js?v=tsmse7"></script>
+  <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/tsm-se.js?v=tsmse8"></script>
     <script>
     </script>
 </body>
