@@ -3012,10 +3012,13 @@
                     </div>
                 </div>
                 <div class="dashboard-section" style="display:none;" id="customerServiceView">
-                    <div class="header">
-                        <div class="header-left">
-                            <h1><i data-lucide="headphones" style="width:28px;height:28px;display:inline-block;vertical-align:middle;margin-right:10px;"></i>Customer Reviews</h1>
-                            <p>Monthly &amp; Quarterly Review Performance Tracking</p>
+                    <div style="background:var(--grad);border-radius:16px;padding:1.75rem 2rem;margin:0 0 1.25rem;color:#fff;display:flex;align-items:center;gap:1.25rem;">
+                        <div style="width:52px;height:52px;background:rgba(255,255,255,0.2);border-radius:14px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                            <i data-lucide="headphones" style="width:26px;height:26px;color:#fff;"></i>
+                        </div>
+                        <div>
+                            <div style="font-size:1.25rem;font-weight:800;margin-bottom:.2rem;">Customer Reviews</div>
+                            <div style="font-size:.82rem;opacity:.85;">Monthly &amp; Quarterly Review Performance Tracking</div>
                         </div>
                     </div>
                     <div id="csLoadingScreen" style="text-align:center;padding:80px 20px;color:var(--t2);">
@@ -11445,6 +11448,13 @@ else if (sectionId === 'portalAnalyticsView') {
                 contentDiv.classList.remove('edit-full-mode');
             }
             if (portalShell) portalShell.classList.remove('edit-full-shell');
+            var innerDash = document.getElementById('content');
+            if (innerDash) {
+                innerDash.style.removeProperty('display');
+                innerDash.style.display = 'block';
+            }
+            var dashLoading = document.getElementById('loading');
+            if (dashLoading && window.ALL_DATA && window.ALL_DATA.length) dashLoading.style.display = 'none';
             const histBtn = document.getElementById('editViewHistoryBtn');
             if (histBtn) histBtn.style.display = 'none';
             window.EDIT_ACCOUNT_CODE = null;
@@ -11967,6 +11977,101 @@ else if (sectionId === 'portalAnalyticsView') {
             }
         }
 
+        window.smAccountCodeVariants = function (code) {
+            var raw = String(code || '').trim();
+            var set = {};
+            if (!raw) return [];
+            set[raw] = true;
+            var m = raw.match(/^(\d+)\.(\d+)$/);
+            if (!m) return [raw];
+            var n = parseInt(m[1], 10);
+            var frac = m[2];
+            if (!(n >= 1 && n <= 12) || frac.length > n) return [raw];
+            var padded = frac.padEnd(n, '0');
+            set[m[1] + '.' + padded] = true;
+            var stripped = padded.replace(/0+$/, '');
+            if (stripped) set[m[1] + '.' + stripped] = true;
+            var typedStrip = frac.replace(/0+$/, '');
+            if (typedStrip) set[m[1] + '.' + typedStrip] = true;
+            return Object.keys(set).filter(function (v) { return v.split('.')[1]; });
+        };
+        function smPersonTitle(v) {
+            if (!v) return '';
+            if (typeof v === 'string') return v;
+            return v.Title || v.LookupValue || v.Email || '';
+        }
+        window.smExplainDuplicateAccount = function (a) {
+            function line(label, value) { return label + ': ' + (value || 'N/A'); }
+            return 'This account code already exists' + (a._where ? ' (' + a._where + ')' : '') + '.\n\n' +
+                line('Account Code', a.Title) + '\n' +
+                line('Customer', a.Customer_x0020_Name) + '\n' +
+                line('Team', a.Team) + '\n' +
+                line('Status', a.Request_x0020_Status) + '\n' +
+                line('Account Manager', smPersonTitle(a.Account_x0020_Manager)) + '\n' +
+                line('Account Director', smPersonTitle(a.Account_x0020_Director)) + '\n' +
+                line('Service Director', smPersonTitle(a.Service_x0020_Director)) + '\n' +
+                line('Service Manager', smPersonTitle(a.Service_x0020_Manager)) + '\n' +
+                line('Line Manager', smPersonTitle(a.Line_x0020_Manager)) + '\n\n' +
+                'A duplicate request cannot be raised.';
+        };
+        window.smFindDuplicateAccount = async function (code, opts) {
+            opts = opts || {};
+            var variants = window.smAccountCodeVariants(code);
+            if (!variants.length) return null;
+            var filter = variants.map(function (v) { return "Title eq '" + String(v).replace(/'/g, "''") + "'"; }).join(' or ');
+            var hits = [];
+            try {
+                var url = SP_URL + "/_api/web/lists/getbytitle('" + SP_LIST + "')/items?" +
+                    "$select=ID,Title,Customer_x0020_Name,Team,Request_x0020_Status," +
+                    "Account_x0020_Manager/Title,Account_x0020_Director/Title,Service_x0020_Director/Title," +
+                    "Service_x0020_Manager/Title,Line_x0020_Manager/Title&" +
+                    "$expand=Account_x0020_Manager,Account_x0020_Director,Service_x0020_Director,Service_x0020_Manager,Line_x0020_Manager&" +
+                    "$filter=" + encodeURIComponent(filter) + "&$top=20";
+                var res = await fetch(url, { headers: { 'Accept': 'application/json;odata=verbose' }, credentials: 'include' });
+                if (res.ok) {
+                    var data = await res.json();
+                    (data.d.results || []).forEach(function (r) {
+                        r._where = 'Service Management';
+                        hits.push(r);
+                    });
+                }
+            } catch (e) {}
+            try {
+                var url2 = SP_URL + "/_api/web/lists/getbytitle('TSM_SE_Accounts')/items?" +
+                    "$select=ID,Title,CustomerName,Team,AccountManager,AccountDirector,ServiceManager,LineManager&" +
+                    "$filter=" + encodeURIComponent(filter) + "&$top=20";
+                var res2 = await fetch(url2, { headers: { 'Accept': 'application/json;odata=verbose' }, credentials: 'include' });
+                if (res2.ok) {
+                    var data2 = await res2.json();
+                    (data2.d.results || []).forEach(function (r) {
+                        hits.push({
+                            ID: r.ID, Title: r.Title,
+                            Customer_x0020_Name: r.CustomerName || '',
+                            Team: r.Team || 'TSM_SE',
+                            Request_x0020_Status: 'On TSM_SE list',
+                            Account_x0020_Manager: r.AccountManager,
+                            Account_x0020_Director: r.AccountDirector,
+                            Service_x0020_Manager: r.ServiceManager,
+                            Line_x0020_Manager: r.LineManager,
+                            Service_x0020_Director: '',
+                            _where: 'TSM_SE'
+                        });
+                    });
+                }
+            } catch (e2) {}
+            var ignored = false;
+            hits = hits.filter(function (hit) {
+                if (ignored || !opts.ignoreCode) return true;
+                if (String(hit.Title) !== String(opts.ignoreCode)) return true;
+                if (opts.ignoreWhere && hit._where !== opts.ignoreWhere) return true;
+                ignored = true;
+                return false;
+            });
+            if (!hits.length) return null;
+            var exact = hits.find(function (h) { return String(h.Title) === String(code).trim(); });
+            return exact || hits[0];
+        };
+
         async function searchAccount() {
             const accountCode = document.getElementById('searchAccountCode').value.trim();
 
@@ -11981,6 +12086,10 @@ else if (sectionId === 'portalAnalyticsView') {
                       "Secondary_x0020_POC_x0020_Name,Secondary_x0020_POC_x0020_Email,Secondary_x0020_POC_x0020_Contac," +
                       "Technical_x0020_POC_x0020_Name,Technical_x0020_POC_x0020_Email,Technical_x0020_POC_x0020_Contac"
                     : "";
+                var codeVariants = window.smAccountCodeVariants(accountCode);
+                var titleFilter = codeVariants.map(function (v) {
+                    return "Title eq '" + String(v).replace(/'/g, "''") + "'";
+                }).join(' or ');
                 const url = SP_URL + "/_api/web/lists/getbytitle('" + SP_LIST + "')/items?" +
                     "$select=Title,Parent_x0020_Code,Customer_x0020_Name,Team," +
                     "Line_x0020_Manager/Title,Service_x0020_Manager/Title," +
@@ -11991,7 +12100,7 @@ else if (sectionId === 'portalAnalyticsView') {
                     "$expand=Line_x0020_Manager,Service_x0020_Manager," +
                     "Secondary_x0020_Service_x0020_Ma,Account_x0020_Manager," +
                     "Account_x0020_Director,Service_x0020_Director&" +
-                    "$filter=Title eq '" + accountCode.replace(/'/g, "''") + "'&" +
+                    "$filter=" + encodeURIComponent(titleFilter) + "&" +
                     "$top=25";
 
                 const res = await fetch(url, {
@@ -12005,6 +12114,8 @@ else if (sectionId === 'portalAnalyticsView') {
 
                 const data = await res.json();
                 let hits = (data.d && data.d.results) ? data.d.results : [];
+                var exactHits = hits.filter(function (h) { return String(h.Title) === accountCode; });
+                if (exactHits.length) hits = exactHits;
                 function smSearchPickActiveRow(spItems) {
                     if (!spItems || !spItems.length) return null;
                     var active = spItems.filter(function (item) {
@@ -12026,7 +12137,9 @@ else if (sectionId === 'portalAnalyticsView') {
                 let account = smSearchPickActiveRow(hits);
 
                 if (!account) {
-                    account = await smSearchTsmSeAccount(accountCode);
+                    for (var vi = 0; vi < codeVariants.length && !account; vi++) {
+                        account = await smSearchTsmSeAccount(codeVariants[vi]);
+                    }
                 }
 
                 if (!account) {
@@ -12519,7 +12632,7 @@ else if (sectionId === 'portalAnalyticsView') {
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/repeated-calls.js?v=1.9.24"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/rnps.js"></script>
   <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/semailbox.js"></script>
-  <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/tsm-se.js?v=tsmse5"></script>
+  <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/tsm-se.js?v=tsmse6"></script>
     <script>
     </script>
 </body>
