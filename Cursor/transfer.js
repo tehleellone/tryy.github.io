@@ -7,8 +7,9 @@ if (typeof window.CURRENT_TRANSFER_ITEM === 'undefined') window.CURRENT_TRANSFER
 
 (function() {
 function inject() {
-    var dashboardView = document.getElementById('dashboard-view');
-    var content = dashboardView || document.querySelector('#dashboardContent .content') || document.querySelector('.content') || document.body;
+    // Must be a direct child of .content beside #dashboard-view (not inside it).
+    // .content.section-mode hides #dashboard-view; pending/transfer stay visible as siblings.
+    var content = document.querySelector('#dashboardContent .content') || document.querySelector('.content') || document.body;
 
     function smAppendSection(html) {
         var wrap = document.createElement('div');
