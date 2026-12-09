@@ -12198,9 +12198,13 @@ else if (sectionId === 'portalAnalyticsView') {
             var where = a._where ? ' — ' + a._where : '';
             if (titleEl) titleEl.textContent = 'Account code already exists' + where;
             if (subEl) {
-                subEl.textContent = opts.context === 'transfer'
-                    ? 'This account code already exists on another record. The transfer cannot continue until the conflict is resolved.'
-                    : 'This account code is already in the system. A duplicate new-account request cannot be raised.';
+                if (opts.context === 'transfer-proposed-team') {
+                    subEl.textContent = 'This account code is already on proposed team "' + (opts.proposedTeam || a.Team || '—') + '". Transfer is not allowed — there is nothing to move.';
+                } else if (opts.context === 'transfer') {
+                    subEl.textContent = 'This account code already exists on another record. The transfer cannot continue until the conflict is resolved.';
+                } else {
+                    subEl.textContent = 'This account code is already in the system. A duplicate new-account request cannot be raised.';
+                }
             }
             var rows = window.smDuplicateAccountDetailRows(a);
             var html = '<div style="border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--bg-secondary);">';
@@ -12826,7 +12830,7 @@ else if (sectionId === 'portalAnalyticsView') {
 <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/tsm-pending-escalation.js"></script>
 <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/pending.js"></script>
 <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/am-ad.js?v=amad3"></script>
-<script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/transfer.js?v=tsmse13"></script>
+<script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/transfer.js?v=tsmse15"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/customerservice.js?v=cs6"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/analytics.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
