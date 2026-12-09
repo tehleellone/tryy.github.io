@@ -16,8 +16,8 @@
         /* Theme Variables */
         /* Theme Variables - Magenta Light (Default) */
         :root {
-            --bg-primary: linear-gradient(135deg, #fdf0fc 0%, #f5e6ff 50%, #fef8ff 100%);
-            --bg-card: rgba(255, 255, 255, 0.95);
+            --bg-primary: var(--sol-bg);
+            --bg-card: var(--sol-bg-elevated);
             --bg-header: rgba(255, 255, 255, 0.98);
             --border-color: rgba(146, 72, 185, 0.18);
             --text-primary: #1e293b;
@@ -25,7 +25,7 @@
             --text-muted: #64748b;
             --accent: #C724B1;
             --accent-secondary: #9248B9;
-            --card-shadow: 0 2px 8px rgba(148, 163, 184, 0.45);
+            --card-shadow: var(--sol-shadow);
             --chart-primary: #a855f7;
             --success: #10b981;
             --warning: #f59e0b;
@@ -34,6 +34,11 @@
             --team-purple: #a855f7;
             --table-header-bg: #a855f7;
             --table-header-text: #ffffff;
+            --sol-ease: cubic-bezier(0.22, 1, 0.36, 1);
+            --sol-radius: 12px;
+            --sol-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 28px rgba(15, 23, 42, 0.07);
+            --sol-bg: #f6f4f9;
+            --sol-bg-elevated: #ffffff;
         }
 
         /* Magenta Dark Theme */
@@ -45,12 +50,14 @@
             --text-primary: #FFFDFE;
             --text-secondary: #cbd5e1;
             --text-muted: #94a3b8;
-            --card-shadow: 0 2px 8px rgba(168, 85, 247, 0.1);
+            --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 12px 32px rgba(0, 0, 0, 0.25);
+            --sol-bg: #14101c;
+            --sol-bg-elevated: #1e1628;
         }
 
         /* KEEP light-theme for backward compatibility but it does nothing now since light is default */
         body.light-theme {
-            --bg-primary: linear-gradient(135deg, #fdf0fc 0%, #f5e6ff 50%, #fef8ff 100%);
+            --bg-primary: var(--sol-bg);
             --bg-card: rgba(255, 255, 255, 0.95);
             --bg-header: rgba(255, 255, 255, 0.98);
             --border-color: rgba(146, 72, 185, 0.18);
@@ -109,8 +116,21 @@
             background: var(--bg-primary);
             color: var(--text-primary);
             padding: 20px;
-            transition: all 0.3s ease;
+            font-size: 14px;
+            line-height: 1.5;
+            transition: background-color 200ms var(--sol-ease), color 200ms var(--sol-ease);
             -webkit-font-smoothing: antialiased;
+            text-rendering: optimizeLegibility;
+        }
+
+        :focus-visible {
+            outline: none;
+            box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 32%, transparent);
+        }
+
+        ::selection {
+            background: color-mix(in srgb, var(--accent) 22%, transparent);
+            color: var(--text-primary);
         }
 
         [data-theme="glass"] body {
@@ -232,9 +252,9 @@
         }
 
         .theme-btn.active {
-            background: linear-gradient(135deg, var(--accent), var(--accent-secondary));
+            background: var(--accent);
             color: white;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+            box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 35%, transparent);
         }
 
         .theme-select {
@@ -392,7 +412,7 @@
         .filters-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-            gap: 09px;
+            gap: 12px;
             margin-bottom: 16px;
         }
 
@@ -2106,6 +2126,202 @@
             }
         }
 
+
+
+        /* ── Operate premium layer (restrained, production UI) ── */
+        .app-brand { display: flex; align-items: center; gap: 14px; }
+        .app-brand-mark {
+            width: 40px; height: 40px; border-radius: var(--sol-radius);
+            background: color-mix(in srgb, var(--accent) 12%, var(--bg-card));
+            border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border-color));
+            display: flex; align-items: center; justify-content: center;
+            color: var(--accent);
+        }
+        .app-brand-mark svg { width: 20px; height: 20px; }
+        .app-title {
+            font-size: 1.125rem; font-weight: 650; letter-spacing: -0.02em;
+            line-height: 1.25; color: var(--text-primary); margin: 0 0 2px;
+        }
+        .app-subtitle {
+            font-size: 0.8125rem; color: var(--text-secondary); margin: 0; font-weight: 500;
+        }
+
+        .toolbar-chip, .toolbar-select {
+            padding: 8px 12px;
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: var(--sol-radius-sm, 10px);
+            font-size: 0.8125rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            font-family: inherit;
+        }
+        .toolbar-select { cursor: pointer; min-width: 8.5rem; }
+        .toolbar-select:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--border-color)); }
+
+        .header {
+            border-radius: var(--sol-radius);
+            padding: 18px 22px;
+            backdrop-filter: none;
+            box-shadow: var(--sol-shadow);
+        }
+
+        .stat-card, .filters-section, .table-section, .architect-tile {
+            border-radius: var(--sol-radius);
+            backdrop-filter: none;
+        }
+
+        .stat-card { transition: transform 200ms var(--sol-ease), box-shadow 200ms ease; }
+        .stat-card:hover { transform: translateY(-2px); }
+        .stat-card::before {
+            height: 2px;
+            background: var(--accent);
+        }
+
+        .stat-value {
+            font-size: 2rem;
+            letter-spacing: -0.03em;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .architect-tile.team-blue,
+        .architect-tile.team-purple,
+        .architect-team-heading.team-blue-heading,
+        .architect-team-heading.team-purple-heading {
+            border-left: none;
+        }
+        .architect-tile.team-blue {
+            border-color: color-mix(in srgb, var(--team-blue) 35%, var(--border-color));
+        }
+        .architect-tile.team-purple {
+            border-color: color-mix(in srgb, var(--team-purple) 35%, var(--border-color));
+        }
+
+        .view-toolbar {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            padding: 12px 16px;
+            margin-bottom: 20px;
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: var(--sol-radius);
+            box-shadow: var(--sol-shadow);
+        }
+        .view-toolbar-label {
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+        }
+        .segmented-control {
+            display: inline-flex;
+            padding: 3px;
+            border-radius: var(--sol-radius);
+            background: color-mix(in srgb, var(--text-muted) 8%, var(--bg-card));
+            border: 1px solid var(--border-color);
+            gap: 2px;
+        }
+        .segmented-btn {
+            border: none;
+            background: transparent;
+            color: var(--text-secondary);
+            font-weight: 600;
+            font-size: 0.8125rem;
+            padding: 8px 14px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-family: inherit;
+            transition: background-color 160ms var(--sol-ease), color 160ms ease, transform 120ms var(--sol-ease);
+        }
+        .segmented-btn:hover { color: var(--text-primary); }
+        .segmented-btn:active { transform: scale(0.98); }
+        .segmented-btn.is-active {
+            background: var(--bg-card);
+            color: var(--text-primary);
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        }
+
+        .dashboard-loader {
+            position: fixed;
+            inset: 0;
+            z-index: 1200;
+            display: grid;
+            place-items: center;
+            background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
+            backdrop-filter: blur(4px);
+        }
+        .dashboard-loader[hidden] { display: none !important; }
+        .dashboard-loader-card {
+            width: min(360px, 92vw);
+            padding: 20px 22px;
+            border-radius: var(--sol-radius);
+            border: 1px solid var(--border-color);
+            background: var(--bg-card);
+            box-shadow: var(--sol-shadow);
+        }
+        .dashboard-loader-text {
+            margin-top: 14px;
+            font-size: 0.8125rem;
+            color: var(--text-secondary);
+        }
+        .loader-skeleton {
+            height: 10px;
+            border-radius: 6px;
+            margin-bottom: 10px;
+            background: linear-gradient(90deg,
+                color-mix(in srgb, var(--text-muted) 12%, transparent) 0%,
+                color-mix(in srgb, var(--text-muted) 22%, transparent) 50%,
+                color-mix(in srgb, var(--text-muted) 12%, transparent) 100%);
+            background-size: 200% 100%;
+            animation: solShimmer 1.2s ease-in-out infinite;
+        }
+        .loader-skeleton-title { width: 55%; height: 14px; }
+        .loader-skeleton-row.short { width: 70%; margin-bottom: 0; }
+        @keyframes solShimmer {
+            0% { background-position: 100% 0; }
+            100% { background-position: -100% 0; }
+        }
+
+        .landing-role-ok {
+            display: inline-block;
+            margin-top: 6px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: var(--success);
+        }
+
+        .multiselect-selected {
+            transition: border-color 160ms ease, box-shadow 160ms ease;
+        }
+        .multiselect-selected:focus-visible {
+            border-color: var(--accent);
+        }
+
+        .ag-theme-alpine {
+            --ag-font-family: 'Inter', system-ui, sans-serif;
+            --ag-font-size: 13px;
+            --ag-border-color: var(--border-color);
+            --ag-header-background-color: color-mix(in srgb, var(--accent) 8%, var(--bg-card));
+            --ag-header-foreground-color: var(--text-primary);
+            --ag-odd-row-background-color: color-mix(in srgb, var(--text-muted) 4%, transparent);
+            --ag-row-hover-color: color-mix(in srgb, var(--accent) 7%, transparent);
+            --ag-selected-row-background-color: color-mix(in srgb, var(--accent) 12%, transparent);
+            --ag-background-color: var(--bg-card);
+            --ag-foreground-color: var(--text-primary);
+            border-radius: var(--sol-radius);
+            overflow: hidden;
+            border: 1px solid var(--border-color);
+        }
+
+        .table-empty-hint {
+            padding: 28px 16px;
+            text-align: center;
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }
+
     </style>
 </head>
 
@@ -2116,7 +2332,6 @@
     <!-- ===== LANDING PAGE ===== -->
     <div id="landingPage" class="landing-page landing-minimal">
         <div class="landing-minimal-panel">
-            <p class="landing-minimal-eyebrow">GLK Solutions</p>
             <h1 class="landing-minimal-title">Solutions Dashboard</h1>
             <p class="landing-minimal-sub">Pipeline status, assignment load, and team metrics.</p>
 
@@ -2141,32 +2356,40 @@
 
     <!-- ===== MAIN DASHBOARD ===== -->
     <div class="dashboard" id="dashboardContent" style="display: none;">
+        <div id="dashboardDataLoader" class="dashboard-loader" hidden aria-live="polite" aria-busy="true">
+            <div class="dashboard-loader-card">
+                <div class="loader-skeleton loader-skeleton-title"></div>
+                <div class="loader-skeleton loader-skeleton-row"></div>
+                <div class="loader-skeleton loader-skeleton-row short"></div>
+                <p class="dashboard-loader-text">Loading pipeline data…</p>
+            </div>
+        </div>
         <!-- Header -->
         <!-- Header -->
         <div class="header">
             <div class="header-left">
-                <div class="logo-section" style="display:flex;align-items:center;gap:1rem;">
-                    <div class="logo" style="width:40px;height:40px;background:linear-gradient(135deg,#C724B1,#9248B9);border-radius:12px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 20px rgba(199,36,177,0.55);">
-                        <i data-lucide="bar-chart-3" style="width:24px;height:24px;color:#fff;"></i>
+                <div class="app-brand">
+                    <div class="app-brand-mark" aria-hidden="true">
+                        <i data-lucide="layers"></i>
                     </div>
                     <div>
-                        <h1 style="font-size:1.4rem;font-weight:700;margin-bottom:0;background:linear-gradient(135deg,#C724B1,#9248B9,#139DCB);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">GLK Solution Dashboard</h1>
-                        <p style="font-size:0.85rem;margin:0;color:var(--text-secondary);">Solutions team pipeline and workload</p>
+                        <h1 class="app-title">GLK Solution Dashboard</h1>
+                        <p class="app-subtitle">Solutions team pipeline and workload</p>
                     </div>
                 </div>
             </div>
             <div class="header-actions">
-                <div class="date-badge" style="padding:10px 18px;background:var(--bg-card);border:1px solid var(--border-color);border-radius:12px;font-size:13px;font-weight:600;">
+                <div class="date-badge toolbar-chip">
                     <i data-lucide="calendar" style="width:14px;height:14px;display:inline-block;margin-right:6px;"></i>
                     <span id="currentDate">Loading...</span>
                 </div>
-                <select class="color-scheme-selector" id="colorSchemeSelector" onchange="switchColorScheme()" style="padding:0.45rem 0.9rem;background:rgba(15,23,42,0.6);border:1px solid var(--border-color);border-radius:20px;color:var(--text-primary);font-size:0.8rem;cursor:pointer;">
+                <select class="color-scheme-selector toolbar-select" id="colorSchemeSelector" onchange="switchColorScheme()" aria-label="Color theme">
                     <option value="magenta">Magenta Theme</option>
                     <option value="cyan">Cyan Theme</option>
                 </select>
-                <div class="theme-toggle" onclick="toggleTheme()" style="width:38px;height:38px;border-radius:50%;background:rgba(15,23,42,0.65);border:1px solid var(--border-color);display:flex;align-items:center;justify-content:center;cursor:pointer;">
+                <button type="button" class="theme-toggle icon-action-btn" onclick="toggleTheme()" aria-label="Toggle light and dark mode">
                     <i data-lucide="sun" id="themeIcon" style="width:20px;height:20px;"></i>
-                </div>
+                </button>
                 <button type="button" class="icon-action-btn sol-fs-btn" onclick="solToggleFullscreen()" title="Full screen" aria-label="Toggle full screen">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
                 </button>
@@ -2181,14 +2404,12 @@
             </div>
         </div>
         <!-- NEW MENU SECTION - ADD HERE -->
-        <div style="background:var(--bg-card);border:1px solid var(--border-color);border-radius:20px;padding:16px 24px;margin-bottom:24px;box-shadow:var(--card-shadow);display:flex;gap:12px;align-items:center;">
-            <div style="font-size:13px;font-weight:700;color:var(--text-secondary);">VIEW:</div>
-            <button type="button" id="btnStatus" style="padding:12px 24px;background:linear-gradient(135deg,var(--accent),var(--accent-secondary));border:none;border-radius:12px;color:white;font-weight:600;cursor:pointer;" onclick="switchToStatus()">
-                Status Dashboard
-            </button>
-            <button type="button" id="btnLoad" style="padding:12px 24px;background:transparent;border:2px solid var(--border-color);border-radius:12px;color:var(--text-secondary);font-weight:600;cursor:pointer;" onclick="switchToLoad()">
-                Assignment Load
-            </button>
+        <div class="view-toolbar" role="tablist" aria-label="Dashboard view">
+            <span class="view-toolbar-label">View</span>
+            <div class="segmented-control">
+                <button type="button" id="btnStatus" class="segmented-btn is-active" role="tab" aria-selected="true" onclick="switchToStatus()">Status</button>
+                <button type="button" id="btnLoad" class="segmented-btn" role="tab" aria-selected="false" onclick="switchToLoad()">Assignment load</button>
+            </div>
         </div>
         <!-- Top Stats Including TCV -->
         <!-- Top Stats - 5 Tiles: Overall, TCV, Won, In Progress, Lost -->
@@ -2678,7 +2899,16 @@
         }
 
         // Load Data from SharePoint
+        function setDashboardLoading(isLoading) {
+            const loader = document.getElementById('dashboardDataLoader');
+            if (loader) {
+                loader.hidden = !isLoading;
+                loader.setAttribute('aria-busy', isLoading ? 'true' : 'false');
+            }
+        }
+
         function loadSharePointData() {
+            setDashboardLoading(true);
             const siteUrl = getSiteUrl();
             const url = siteUrl +
                 "/_api/web/lists/getbytitle('" + SHAREPOINT_CONFIG.listName + "')/items" +
@@ -2746,15 +2976,18 @@
                         console.log('Sample bid:', ALL_BIDS[0]);
                         console.log('Prepaid/Postpaid value:', ALL_BIDS[0]?.prepaidPostpaid);
                         console.log('Raw SharePoint item:', items[0]);
+                        setDashboardLoading(false);
                         init();
                     } catch (error) {
                         console.error('Error parsing SharePoint data:', error);
                         ALL_BIDS = [];
+                        setDashboardLoading(false);
                         init();
                     }
                 } else {
                     console.error("Error loading SharePoint data. Status:", xhr.status);
                     ALL_BIDS = [];
+                    setDashboardLoading(false);
                     init();
                 }
             };
@@ -2762,6 +2995,7 @@
             xhr.onerror = function() {
                 console.error('Network error loading SharePoint data');
                 ALL_BIDS = [];
+                setDashboardLoading(false);
                 init();
             };
 
@@ -2842,6 +3076,11 @@
             dropdown.style.display = dropdown.style.display === 'none' ? 'block' : 'none';
         }
         // Close dropdown when clicking outside
+        document.addEventListener('keydown', function(event) {
+            if (event.key === 'Escape') {
+                document.querySelectorAll('.multiselect-dropdown').forEach(d => { d.style.display = 'none'; });
+            }
+        });
         document.addEventListener('click', function(event) {
             document.querySelectorAll('.custom-multiselect').forEach(function(ms) {
                 if (!ms.contains(event.target)) {
@@ -3819,6 +4058,20 @@ function populateWeeks() {
         document.addEventListener('fullscreenchange', () => { solSyncFullscreenBtn(); solResizeAfterFullscreen(); });
         document.addEventListener('webkitfullscreenchange', () => { solSyncFullscreenBtn(); solResizeAfterFullscreen(); });
 
+        function solUpdateGridEmptyState() {
+            const gridDiv = document.getElementById('myGrid');
+            if (!gridDiv) return;
+            let hint = gridDiv.querySelector('.table-empty-hint');
+            if (!filteredBids.length) {
+                if (!hint) {
+                    hint = document.createElement('div');
+                    hint.className = 'table-empty-hint';
+                    hint.textContent = 'No bids match the current filters. Reset filters or change the date range.';
+                    gridDiv.appendChild(hint);
+                }
+            } else if (hint) hint.remove();
+        }
+
         function renderTable() {
             // Check if AG Grid is available
             if (typeof agGrid === 'undefined') {
@@ -3999,6 +4252,7 @@ function populateWeeks() {
             // Clear and create grid
             gridDiv.innerHTML = '';
             agGrid.createGrid(gridDiv, gridOptions);
+            solUpdateGridEmptyState();
         }
 
         // Fallback table if AG Grid not available
@@ -4652,8 +4906,7 @@ function populateWeeks() {
             document.getElementById('landingUserEmail').textContent = USER_CONTEXT.userEmail || '';
             const roleEl = document.getElementById('landingUserRole');
             roleEl.innerHTML = '<i data-lucide="eye" style="width:14px;height:14px;margin-right:6px;"></i> Viewer';
-            roleEl.style.background = 'linear-gradient(135deg, rgba(34, 197, 94, 0.2), rgba(74, 222, 128, 0.2))';
-            roleEl.style.borderColor = 'rgba(34, 197, 94, 0.6)';
+            roleEl.classList.add('landing-role-ok');
 
             // Avatar initials
             document.getElementById('avatarPlaceholder').textContent = getUserInitials(USER_CONTEXT.userName);
@@ -4702,14 +4955,19 @@ function populateWeeks() {
             }, 100);
         }
 
+        function solSetViewTab(activeId) {
+            ['btnStatus', 'btnLoad'].forEach(id => {
+                const btn = document.getElementById(id);
+                if (!btn) return;
+                const on = id === activeId;
+                btn.classList.toggle('is-active', on);
+                btn.setAttribute('aria-selected', on ? 'true' : 'false');
+            });
+        }
+
         function switchToStatus() {
             viewMode = 'status';
-
-            // Update button styles
-            document.getElementById('btnStatus').style.background = 'linear-gradient(135deg,var(--accent),var(--accent-secondary))';
-            document.getElementById('btnStatus').style.color = 'white';
-            document.getElementById('btnLoad').style.background = 'transparent';
-            document.getElementById('btnLoad').style.color = 'var(--text-secondary)';
+            solSetViewTab('btnStatus');
 
             // Toggle sections
             document.querySelector('.top-stats').style.display = 'grid';
@@ -4720,12 +4978,7 @@ function populateWeeks() {
 
         function switchToLoad() {
             viewMode = 'assignment';
-
-            // Update button styles
-            document.getElementById('btnLoad').style.background = 'linear-gradient(135deg,var(--accent),var(--accent-secondary))';
-            document.getElementById('btnLoad').style.color = 'white';
-            document.getElementById('btnStatus').style.background = 'transparent';
-            document.getElementById('btnStatus').style.color = 'var(--text-secondary)';
+            solSetViewTab('btnLoad');
 
             // Toggle sections
             document.querySelector('.top-stats').style.display = 'none';
