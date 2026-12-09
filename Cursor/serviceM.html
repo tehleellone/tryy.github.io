@@ -353,6 +353,7 @@
         html.sm-fullpage #transferReviewOverlay,
         html.sm-fullpage #overdueTransferOverlay,
         html.sm-fullpage #tsmSeUploadModal,
+        html.sm-fullpage #smUploadModal,
         html.sm-fullpage #tspeModal,
         html.sm-fullpage #qaViewModal,
         html.sm-fullpage #nlOverlay,
@@ -376,6 +377,7 @@
         html:fullscreen #transferReviewOverlay,
         html:fullscreen #overdueTransferOverlay,
         html:fullscreen #tsmSeUploadModal,
+        html:fullscreen #smUploadModal,
         html:fullscreen #tspeModal,
         html:fullscreen #qaViewModal,
         html:fullscreen #nlOverlay,
@@ -2539,7 +2541,7 @@
         html:fullscreen .ag-popup, html:fullscreen .ag-popup-child, html:fullscreen .ag-menu, html:fullscreen .ag-tooltip,
         html:fullscreen .pm-modal-overlay, html:fullscreen .rc-modal-overlay, html:fullscreen .sm-fs-popup,
         html:fullscreen #editHistoryModal, html:fullscreen #smExportModal, html:fullscreen #transferReviewOverlay,
-        html:fullscreen #overdueTransferOverlay, html:fullscreen #tsmSeUploadModal, html:fullscreen #tspeModal,
+        html:fullscreen #overdueTransferOverlay, html:fullscreen #tsmSeUploadModal, html:fullscreen #smUploadModal, html:fullscreen #tspeModal,
         html:fullscreen #qaViewModal, html:fullscreen #nlOverlay, html:fullscreen #csModal, html:fullscreen #csAttPopup,
         html:fullscreen #csLoadingOverlay, html:fullscreen #csHCModal, html:fullscreen #rcEditModal,
         html:fullscreen #tsmSeSpinner, html:fullscreen #meptModal {
@@ -6885,9 +6887,8 @@ if (rnpsNav) rnpsNav.style.display = 'flex';
                 console.error('Error:', err);
                 document.getElementById('loading').innerHTML = '<div style="color:#ef4444;">Error: ' + err.message + '</div>';
             }
-
-
         }
+        window.smReloadDashboard = init;
 
   const SM_MS_FILTER_CFG = {
             LM: { dropdown: 'filterLMDropdown', text: 'filterLMSelectedText', label: 'Line Managers' },
@@ -7233,6 +7234,7 @@ if (role === 'Line Manager') {
             }
             renderCharts();
             if (typeof window.tsmSeInjectUploadBtn === 'function') window.tsmSeInjectUploadBtn();
+            if (typeof window.smInjectUploadBtn === 'function') window.smInjectUploadBtn();
             if (typeof window.tsmSeRenderGrid === 'function') {
                 window.tsmSeRenderGrid(allFiltered);
             } else if (typeof window.tsmSeRenderTable === 'function') {
@@ -7326,6 +7328,8 @@ if (role === 'Line Manager') {
             } else {
                 renderTable();
             }
+            if (typeof window.smInjectUploadBtn === 'function') window.smInjectUploadBtn();
+            if (typeof window.tsmSeInjectUploadBtn === 'function') window.tsmSeInjectUploadBtn();
         }
 
      async function selectLM(name) {
@@ -12846,6 +12850,7 @@ else if (sectionId === 'portalAnalyticsView') {
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/rnps.js"></script>
   <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/semailbox.js"></script>
   <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/tsm-se.js?v=tsmse9"></script>
+  <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/sm-upload.js?v=smup1"></script>
     <script>
     </script>
 </body>
