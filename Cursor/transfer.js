@@ -7,8 +7,9 @@ if (typeof window.CURRENT_TRANSFER_ITEM === 'undefined') window.CURRENT_TRANSFER
 
 (function() {
 function inject() {
-    var content = document.querySelector('.content') || document.body;
-    
+    var dashboardView = document.getElementById('dashboard-view');
+    var content = dashboardView || document.querySelector('#dashboardContent .content') || document.querySelector('.content') || document.body;
+
     function smAppendSection(html) {
         var wrap = document.createElement('div');
         wrap.innerHTML = html;
@@ -123,9 +124,11 @@ function inject() {
 
     // Full-page transferRequestView + adminTransferView are defined in SM.html — do not inject
     // duplicates (duplicate IDs break getElementById and DOM validity).
-}    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', inject);
-    } else { inject(); }
+}
+window.transferInjectSections = inject;
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', inject);
+} else { inject(); }
 })();
 
         var TRANSFER_MAPPING_CACHE = null;
@@ -358,7 +361,7 @@ function inject() {
             document.getElementById('dashboardContent').style.display = 'block';
         }
 
-        function submitTransferRequest() {
+        async function submitTransferRequest() {
             const newTeam = document.getElementById('transferNewTeam').value;
             const reason = document.getElementById('transferReason').value;
             const tDataEarly = TRANSFER_ACCOUNT_DATA || {};
@@ -384,6 +387,23 @@ function inject() {
             submitBtn.innerHTML = '<i data-lucide="loader" style="width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin-right: 6px; animation: spin 1s linear infinite;"></i>Submitting...';
 
             const tData = TRANSFER_ACCOUNT_DATA || {};
+            if (typeof window.smFindDuplicateAccount === 'function') {
+                try {
+                    var duplicateHit = await window.smFindDuplicateAccount(tData.code, {
+                        ignoreCode: tData.code,
+                        ignoreWhere: tData.fromTsmSe ? 'TSM_SE' : 'Service Management'
+                    });
+                    if (duplicateHit) {
+                        alert(window.smExplainDuplicateAccount(duplicateHit));
+                        submitBtn.disabled = false;
+                        submitBtn.innerHTML = '<i data-lucide="send" style="width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i>Submit Transfer Request';
+                        if (typeof lucide !== 'undefined') lucide.createIcons();
+                        return;
+                    }
+                } catch (dupErr) {
+                    console.warn('[Transfer] duplicate check', dupErr);
+                }
+            }
             if (tData.fromTsmSe) {
                 transferCheckOpenTransfer(tData.code).then(function (open) {
                     if (open) throw new Error('A transfer is already open for this account.');
@@ -1152,9 +1172,20 @@ ${USER_CONTEXT.userName}`);
     switchDashboardSection('transfer-requests');
 }
 async function loadAdminTransferRequests() {
+    var loadEl = null;
+    var contentEl = null;
     try {
-        document.getElementById('adminTransferLoading').style.display = 'block';
-        document.getElementById('adminTransferContent').style.display = 'none';
+        if (!document.getElementById('transfer-requests') && typeof window.transferInjectSections === 'function') {
+            window.transferInjectSections();
+        }
+        loadEl = document.getElementById('adminTransferLoading');
+        contentEl = document.getElementById('adminTransferContent');
+        if (!loadEl || !contentEl) {
+            alert('Transfer Requests UI did not load. Re-upload transfer.js and servicemanagement.html, then hard-refresh (Ctrl+F5).');
+            return;
+        }
+        loadEl.style.display = 'block';
+        contentEl.style.display = 'none';
 
         const url = SP_URL + "/_api/web/lists/getbytitle('" + SP_LIST + "')/items?" +
             "$select=ID,Title,Customer_x0020_Name,Team,Proposed_x0020_Team," +
@@ -1177,8 +1208,8 @@ async function loadAdminTransferRequests() {
 
         window._ALL_TRANSFER_REQUESTS = requests;
 
-        document.getElementById('adminTransferLoading').style.display = 'none';
-        document.getElementById('adminTransferContent').style.display = 'block';
+        loadEl.style.display = 'none';
+        contentEl.style.display = 'block';
 
         var filterEl = document.getElementById('transferStatusFilter');
         if (filterEl && !filterEl._initialized) {
@@ -1193,7 +1224,10 @@ async function loadAdminTransferRequests() {
 
     } catch (err) {
         console.error('Error:', err);
-        document.getElementById('adminTransferLoading').innerHTML = '<div style="color:#ef4444;">Error: ' + err.message + '</div>';
+        if (loadEl) {
+            loadEl.style.display = 'block';
+            loadEl.innerHTML = '<div style="color:#ef4444;">Error: ' + err.message + '</div>';
+        }
     }
 }
 
@@ -2689,13 +2723,14 @@ async function transferCopyToTsmSeList(item, lmName, smName) {
 
     if (existing && existing.ID && existing.Notes == null) {
         try {
-            var nRes = await fetch(SP_URL + "/_api/web/lists/getbytitle('" + TRANSFER_TSM_SE_LIST + "')/items(" + existing.ID + ")?$select=Notes,SM_History", {
+            var noteSelect = (notesField && notesField.name) ? notesField.name : 'Notes';
+            var nRes = await fetch(SP_URL + "/_api/web/lists/getbytitle('" + TRANSFER_TSM_SE_LIST + "')/items(" + existing.ID + ")?$select=" + encodeURIComponent(noteSelect), {
                 headers: { Accept: 'application/json;odata=verbose' },
                 credentials: 'include'
             });
             if (nRes.ok) {
                 var nData = await nRes.json();
-                existing.Notes = (nData.d && (nData.d[notesField.name] || nData.d.Notes || nData.d.SM_History)) || '';
+                existing.Notes = (nData.d && (nData.d[noteSelect] || nData.d.Notes)) || '';
             }
         } catch (eN) {}
     }
@@ -2996,6 +3031,9 @@ async function updateChildrenTeam(parentCode, newTeam, lmId, smId, deleteFromMai
 
                     await updateSharePointItem(child.ID, childUpdate);
                     console.log('[Transfer] Updated child:', child.Title);
+                    if (typeof csCloseReviewsOnTransfer === 'function' && (newTeam === 'Call Centre' || newTeam === 'Call Center')) {
+                        await csCloseReviewsOnTransfer(child.Title, '', newTeam);
+                    }
                 }
 
                 console.log('[Transfer] All children updated successfully');
