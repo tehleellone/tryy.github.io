@@ -4176,6 +4176,27 @@
         </div>
     </div>
 
+    <div id="smDuplicateAccountModal" style="display:none;position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:24px;">
+        <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:18px;max-width:560px;width:100%;box-shadow:0 24px 64px rgba(0,0,0,.35);overflow:hidden;">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 22px;border-bottom:1px solid var(--border);background:linear-gradient(135deg,rgba(239,68,68,.08),rgba(249,115,22,.06));">
+                <div style="display:flex;gap:14px;align-items:flex-start;">
+                    <div style="width:44px;height:44px;border-radius:12px;background:rgba(239,68,68,.15);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                        <i data-lucide="shield-alert" style="width:22px;height:22px;color:#ef4444;"></i>
+                    </div>
+                    <div>
+                        <div id="smDuplicateAccountModalTitle" style="font-size:18px;font-weight:800;color:var(--t1);line-height:1.3;">Account already exists</div>
+                        <div id="smDuplicateAccountModalSub" style="font-size:13px;color:var(--t2);margin-top:6px;line-height:1.45;">This account code is already on file. You cannot raise another request with the same code.</div>
+                    </div>
+                </div>
+                <button type="button" onclick="smCloseDuplicateAccountModal()" style="background:rgba(239,68,68,.12);border:none;border-radius:10px;width:36px;height:36px;cursor:pointer;color:#ef4444;font-size:20px;line-height:1;flex-shrink:0;">×</button>
+            </div>
+            <div id="smDuplicateAccountModalBody" style="padding:20px 22px;"></div>
+            <div style="padding:16px 22px 20px;border-top:1px solid var(--border);background:var(--bg-secondary);display:flex;justify-content:flex-end;">
+                <button type="button" class="export-btn" onclick="smCloseDuplicateAccountModal()" style="min-width:120px;justify-content:center;">OK</button>
+            </div>
+        </div>
+    </div>
+
     <div id="smExportModal" style="display:none;position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:24px;">
         <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:18px;max-width:480px;width:100%;box-shadow:0 24px 64px rgba(0,0,0,.35);overflow:hidden;">
             <div style="padding:18px 22px;border-bottom:1px solid var(--border);background:var(--bg-secondary);">
@@ -12144,19 +12165,63 @@ else if (sectionId === 'portalAnalyticsView') {
             if (typeof v === 'string') return v;
             return v.Title || v.LookupValue || v.Email || '';
         }
+        function smEscapeHtmlText(s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+        window.smDuplicateAccountDetailRows = function (a) {
+            if (!a) return [];
+            return [
+                ['Account Code', a.Title],
+                ['Customer', a.Customer_x0020_Name],
+                ['Team', a.Team],
+                ['Status', a.Request_x0020_Status],
+                ['Account Manager', smPersonTitle(a.Account_x0020_Manager)],
+                ['Account Director', smPersonTitle(a.Account_x0020_Director)],
+                ['Service Director', smPersonTitle(a.Service_x0020_Director)],
+                ['Service Manager', smPersonTitle(a.Service_x0020_Manager)],
+                ['Line Manager', smPersonTitle(a.Line_x0020_Manager)]
+            ];
+        };
         window.smExplainDuplicateAccount = function (a) {
-            function line(label, value) { return label + ': ' + (value || 'N/A'); }
-            return 'This account code already exists' + (a._where ? ' (' + a._where + ')' : '') + '.\n\n' +
-                line('Account Code', a.Title) + '\n' +
-                line('Customer', a.Customer_x0020_Name) + '\n' +
-                line('Team', a.Team) + '\n' +
-                line('Status', a.Request_x0020_Status) + '\n' +
-                line('Account Manager', smPersonTitle(a.Account_x0020_Manager)) + '\n' +
-                line('Account Director', smPersonTitle(a.Account_x0020_Director)) + '\n' +
-                line('Service Director', smPersonTitle(a.Service_x0020_Director)) + '\n' +
-                line('Service Manager', smPersonTitle(a.Service_x0020_Manager)) + '\n' +
-                line('Line Manager', smPersonTitle(a.Line_x0020_Manager)) + '\n\n' +
-                'A duplicate request cannot be raised.';
+            return (window.smDuplicateAccountDetailRows(a) || []).map(function (pair) {
+                return pair[0] + ': ' + (pair[1] || 'N/A');
+            }).join('\n');
+        };
+        window.smShowDuplicateAccountModal = function (a, opts) {
+            opts = opts || {};
+            var modal = document.getElementById('smDuplicateAccountModal');
+            var body = document.getElementById('smDuplicateAccountModalBody');
+            var titleEl = document.getElementById('smDuplicateAccountModalTitle');
+            var subEl = document.getElementById('smDuplicateAccountModalSub');
+            if (!modal || !body || !a) return;
+            var where = a._where ? ' — ' + a._where : '';
+            if (titleEl) titleEl.textContent = 'Account code already exists' + where;
+            if (subEl) {
+                subEl.textContent = opts.context === 'transfer'
+                    ? 'This account code already exists on another record. The transfer cannot continue until the conflict is resolved.'
+                    : 'This account code is already in the system. A duplicate new-account request cannot be raised.';
+            }
+            var rows = window.smDuplicateAccountDetailRows(a);
+            var html = '<div style="border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--bg-secondary);">';
+            html += '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+            rows.forEach(function (pair, idx) {
+                var val = pair[1] || '—';
+                html += '<tr style="border-top:' + (idx ? '1px solid var(--border)' : 'none') + ';">';
+                html += '<td style="padding:10px 14px;font-weight:700;color:var(--t3);width:38%;vertical-align:top;">' + smEscapeHtmlText(pair[0]) + '</td>';
+                html += '<td style="padding:10px 14px;font-weight:600;color:var(--t1);">' + smEscapeHtmlText(val) + '</td></tr>';
+            });
+            html += '</table></div>';
+            if (a._where) {
+                html += '<div style="margin-top:12px;font-size:12px;color:var(--t3);">Source list: <strong style="color:var(--t2);">' + smEscapeHtmlText(a._where) + '</strong></div>';
+            }
+            body.innerHTML = html;
+            modal.style.display = 'flex';
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        };
+        window.smCloseDuplicateAccountModal = function () {
+            var modal = document.getElementById('smDuplicateAccountModal');
+            if (modal) modal.style.display = 'none';
         };
         window.smFindDuplicateAccount = async function (code, opts) {
             opts = opts || {};
@@ -12760,8 +12825,8 @@ else if (sectionId === 'portalAnalyticsView') {
     <!-- Modular view scripts -->
 <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/tsm-pending-escalation.js"></script>
 <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/pending.js"></script>
-<script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/am-ad.js"></script>
-<script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/transfer.js?v=tsmse11"></script>
+<script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/am-ad.js?v=amad2"></script>
+<script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/transfer.js?v=tsmse12"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/customerservice.js?v=cs6"></script>
     <script src="http://sharedspaces:8086/sites/SM/Shared%20Documents/analytics.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
