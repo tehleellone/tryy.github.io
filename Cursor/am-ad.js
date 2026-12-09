@@ -10,6 +10,84 @@ var amGridApi = null;
 var amRequestsGridApi = null;
 var AM_MY_REQUESTS = [];
 
+(function registerSmDuplicateAccountModal() {
+    function smDupEsc(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    function smDupPerson(v) {
+        if (!v) return '';
+        if (typeof v === 'string') return v;
+        return v.Title || v.LookupValue || v.Email || '';
+    }
+    function smDupRows(a) {
+        if (!a) return [];
+        if (typeof window.smDuplicateAccountDetailRows === 'function') return window.smDuplicateAccountDetailRows(a);
+        return [
+            ['Account Code', a.Title],
+            ['Customer', a.Customer_x0020_Name],
+            ['Team', a.Team],
+            ['Status', a.Request_x0020_Status],
+            ['Account Manager', smDupPerson(a.Account_x0020_Manager)],
+            ['Account Director', smDupPerson(a.Account_x0020_Director)],
+            ['Service Director', smDupPerson(a.Service_x0020_Director)],
+            ['Service Manager', smDupPerson(a.Service_x0020_Manager)],
+            ['Line Manager', smDupPerson(a.Line_x0020_Manager)]
+        ];
+    }
+    window.smEnsureDuplicateAccountModal = function () {
+        if (document.getElementById('smDuplicateAccountModal')) return;
+        var host = document.createElement('div');
+        host.innerHTML =
+            '<div id="smDuplicateAccountModal" style="display:none;position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:24px;">' +
+            '<div style="background:var(--bg-card);border:1px solid var(--border);border-radius:18px;max-width:560px;width:100%;box-shadow:0 24px 64px rgba(0,0,0,.35);overflow:hidden;">' +
+            '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 22px;border-bottom:1px solid var(--border);background:linear-gradient(135deg,rgba(239,68,68,.08),rgba(249,115,22,.06));">' +
+            '<div style="display:flex;gap:14px;align-items:flex-start;"><div style="width:44px;height:44px;border-radius:12px;background:rgba(239,68,68,.15);display:flex;align-items:center;justify-content:center;flex-shrink:0;">' +
+            '<i data-lucide="shield-alert" style="width:22px;height:22px;color:#ef4444;"></i></div><div>' +
+            '<div id="smDuplicateAccountModalTitle" style="font-size:18px;font-weight:800;color:var(--t1);line-height:1.3;">Account already exists</div>' +
+            '<div id="smDuplicateAccountModalSub" style="font-size:13px;color:var(--t2);margin-top:6px;line-height:1.45;"></div></div></div>' +
+            '<button type="button" onclick="smCloseDuplicateAccountModal()" style="background:rgba(239,68,68,.12);border:none;border-radius:10px;width:36px;height:36px;cursor:pointer;color:#ef4444;font-size:20px;line-height:1;">×</button></div>' +
+            '<div id="smDuplicateAccountModalBody" style="padding:20px 22px;"></div>' +
+            '<div style="padding:16px 22px 20px;border-top:1px solid var(--border);background:var(--bg-secondary);display:flex;justify-content:flex-end;">' +
+            '<button type="button" class="export-btn" onclick="smCloseDuplicateAccountModal()" style="min-width:120px;justify-content:center;">OK</button></div></div></div>';
+        document.body.appendChild(host.firstElementChild);
+    };
+    window.smShowDuplicateAccountModal = function (a, opts) {
+        if (!a) return;
+        opts = opts || {};
+        window.smEnsureDuplicateAccountModal();
+        var modal = document.getElementById('smDuplicateAccountModal');
+        var body = document.getElementById('smDuplicateAccountModalBody');
+        var titleEl = document.getElementById('smDuplicateAccountModalTitle');
+        var subEl = document.getElementById('smDuplicateAccountModalSub');
+        if (!modal || !body) return;
+        var where = a._where ? ' — ' + a._where : '';
+        if (titleEl) titleEl.textContent = 'Account code already exists' + where;
+        if (subEl) {
+            subEl.textContent = opts.context === 'transfer'
+                ? 'This account code already exists on another record. The transfer cannot continue until the conflict is resolved.'
+                : 'This account code is already in the system. A duplicate new-account request cannot be raised.';
+        }
+        var detail = smDupRows(a);
+        var html = '<div style="border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--bg-secondary);"><table style="width:100%;border-collapse:collapse;font-size:13px;">';
+        detail.forEach(function (pair, idx) {
+            html += '<tr style="border-top:' + (idx ? '1px solid var(--border)' : 'none') + ';">';
+            html += '<td style="padding:10px 14px;font-weight:700;color:var(--t3);width:38%;">' + smDupEsc(pair[0]) + '</td>';
+            html += '<td style="padding:10px 14px;font-weight:600;color:var(--t1);">' + smDupEsc(pair[1] || '—') + '</td></tr>';
+        });
+        html += '</table></div>';
+        if (a._where) {
+            html += '<div style="margin-top:12px;font-size:12px;color:var(--t3);">Source list: <strong style="color:var(--t2);">' + smDupEsc(a._where) + '</strong></div>';
+        }
+        body.innerHTML = html;
+        modal.style.display = 'flex';
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+    };
+    window.smCloseDuplicateAccountModal = function () {
+        var modal = document.getElementById('smDuplicateAccountModal');
+        if (modal) modal.style.display = 'none';
+    };
+})();
+
 (function() {
     function inject() {
         var body = document.body;
@@ -1167,7 +1245,7 @@ var AM_MY_REQUESTS = [];
             if (typeof window.smFindDuplicateAccount === 'function') {
                 var existingAccount = await window.smFindDuplicateAccount(accountCode);
                 if (existingAccount) {
-                    alert(window.smExplainDuplicateAccount(existingAccount));
+                    window.smShowDuplicateAccountModal(existingAccount, { context: 'create' });
                     return;
                 }
             }
@@ -1319,7 +1397,11 @@ var AM_MY_REQUESTS = [];
                 if (typeof window.smFindDuplicateAccount === 'function') {
                     var existingOnSubmit = await window.smFindDuplicateAccount(data.Title);
                     if (existingOnSubmit) {
-                        throw new Error(window.smExplainDuplicateAccount(existingOnSubmit));
+                        window.smShowDuplicateAccountModal(existingOnSubmit, { context: 'create' });
+                        submitBtn.disabled = false;
+                        submitBtn.innerHTML = '<i data-lucide="check" style="width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i>Confirm & Submit';
+                        if (typeof lucide !== 'undefined') lucide.createIcons();
+                        return;
                     }
                 }
 
