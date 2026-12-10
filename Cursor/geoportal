@@ -14,11 +14,9 @@
 
   List URL: http://sharedspaces:8081/sites/GM/Lists/Geo_Portal/AllItems.aspx
 
-  This file is only the starting set until the list has rows:
-    CONFIG         → site URL, access list, image folder, who receives access requests
-    ① LAST_UPDATE  → default "Updated" date
-    ② POWERBI      → default Power BI cards
-    ③ GEO_APPS     → default geo app cards
+  All portal links live in list Geo_Portal only — nothing is hardcoded in this file.
+
+  CONFIG → site URL, GEO_ACCESS, Geo_Portal list name, image folder.
 
   Access list CONFIG.SP_ACCESS (GEO_ACCESS): UserEmailID + Role
   (Admin | Consumer | SME | GLK — several roles can be ticked).
@@ -668,164 +666,21 @@ const USER = { name:"Demo User", email:"demo@du.ae", role:"Admin" };
 })();
 const META = { consumer:"Consumer", sme:"SME", glk:"GLK" };
 
-// ╔════════════════════════════════════════════════════════════════╗
-// ║  STARTING LINKS — used only until an Admin clicks Save in      ║
-// ║  Edit links. After that, geo-links.json in Site Assets is what ║
-// ║  sees. Change names and URLs from the portal, not here.        ║
-// ╚════════════════════════════════════════════════════════════════╝
-
-// ══════════════════════════════════════════════════════════════════
-//  ① DATES — change once per month.
-//     REPORT_MONTH  → added to the end of every Power BI title, e.g. "SME KPI Dashboard - Aug-2026"
-//     LAST_UPDATE   → shown on every card as "Updated · Sep 2026"
-//                     (a single link can override it with its own  updated:"..."  field)
-// ══════════════════════════════════════════════════════════════════
-const REPORT_MONTH = "Aug-2026";
-const LAST_UPDATE  = "Sep 2026";
-
-// ══════════════════════════════════════════════════════════════════
-//  ② POWER BI DASHBOARDS — paste the new report link between the quotes.
-//
-//     HOW TO GET THE LINK: open the report in Power BI in the browser,
-//     copy the full address from the address bar, paste it into  url:
-//
-//     Fields:  title  → card heading (month is added automatically)
-//              desc   → one-line description shown under the heading
-//              url    → the Power BI link.  Leave ""  →  card shows "Link pending"
-//
-//     Do NOT rename FNE_MONETIZATION / SME_KPI / GLK_KPI / GLK_POI_GROWTH —
-//     the portal uses these names to decide which team sees which dashboard.
-// ══════════════════════════════════════════════════════════════════
-const POWERBI = {
-
-  // Shown to ALL segments (Consumer + SME + GLK)
-  FNE_MONETIZATION: {
-    title: "FNE 2026 Monetization Geo Dashboard",
-    desc:  "View monthly progress and monetization of FNE 2026 program connected buildings.",
-    url:   "https://app.powerbi.com/groups/me/reports/0d6dd276-77af-49eb-8bfd-d0ae2a6898b4/ReportSection?experience=power-bi"
-  },
-
-  // Shown to SME team only
-  SME_KPI: {
-    title: "SME KPI Dashboard",
-    desc:  "View monthly GLK contract base, project and emirate wise.",
-    url:   "https://app.powerbi.com/groups/me/reports/b18e0878-b53f-4310-86df-fd831a6fb3db/ReportSection?ctid=634c271c-fd02-4c16-9c9f-dd50af6f016c&experience=power-bi"
-  },
-
-  // Shown to GLK team only
-  GLK_KPI: {
-    title: "GLK KPI Dashboard",
-    desc:  "View monthly GLK contract base, project and emirate wise.",
-    url:   "https://app.powerbi.com/groups/me/reports/bec1fc6b-5dd7-4cfa-974b-a5efc42ae812/ReportSection?ctid=634c271c-fd02-4c16-9c9f-dd50af6f016c&experience=power-bi"
-  },
-  GLK_POI_GROWTH: {
-    title: "GLK Active POIs Growth – GeoMarketing Dashboard",
-    desc:  "View quarterly GLK POIs base, project and emirate wise.",
-    url:   ""      // ← PASTE the Power BI link here (not provided yet — card shows "Link pending" until filled)
-  }
-};
-
-// ══════════════════════════════════════════════════════════════════
-//  ③ GEO APPS (ArcGIS / duGIS) — one block per link, grouped by team.
-//
-//     TO UPDATE a link : replace the text inside  url: "..."
-//     TO ADD a link    : copy a whole { ... } block, paste it below, change title / desc / url
-//                        (keep the comma after every block except the last one)
-//     TO REMOVE a link : delete the whole { ... } block
-//
-//     Fields:  badge → small label on the card: "ArcGIS", "duGIS", "Dashboard"
-//              title → card heading
-//              desc  → one-line description
-//              url   → the link
-//     The "N geo apps" / "N Power BI" numbers on each big tile update automatically.
-// ══════════════════════════════════════════════════════════════════
-const GEO_APPS = {
-
-  // ── CONSUMER team ────────────────────────────────────────────────
-  consumer: [
-    { badge:"ArcGIS", title:"BTL Consumer geoportal",
-      desc:"Visualization platform for Consumer BTL buildings and designated target areas.",
-      url:"https://du-geomarketing.maps.arcgis.com/apps/instant/basic/index.html?appid=7102497c4a8a415985e8a2f92d9ed6bc" },
-
-    { badge:"duGIS",  title:"Shared Building Geomarketing duGIS Portal",
-      desc:"Visibility of shared buildings; a working tool for retail agents.",
-      url:"https://dugis.corp.du.ae/Html5Viewer/index.html?viewer=gisportal.DU_gisportal&project=f1e1d6b3d58b4a51b14181f8407bb255&link=559f1363eca9405e981692b8b425b65d_7-Ty_iNbbJhkxZfx" },
-
-    { badge:"duGIS",  title:"FNE - Fixed Expansion Program",
-      desc:"FNE Consumer buildings commercialization (Batch 53).",
-      url:"https://dugis.corp.du.ae/Html5Viewer/index.html?viewer=gisportal.DU_gisportal&project=0b49320193de4ce1987885f5cd13a59e" }
-  ],
-
-  // ── SME team ─────────────────────────────────────────────────────
-  sme: [
-    { badge:"ArcGIS", title:"XGSPON Building geoportal",
-      desc:"Helps users locate XGS-PON-enabled buildings.",
-      url:"https://du-geomarketing.maps.arcgis.com/apps/instant/basic/index.html?appid=9214446a2ff14293ab66c561fe6cca72" },
-
-    { badge:"ArcGIS", title:"SME Fixed Building geoportal",
-      desc:"Visibility into fiber-connected buildings with potential SME POIs.",
-      url:"https://du-geomarketing.maps.arcgis.com/apps/instant/basic/index.html?appid=97f53c979aa74096bb25cb722ad84ae7" },
-
-    { badge:"ArcGIS", title:"BTL Shared geoportal",
-      desc:"Visualization platform for SME BTL buildings and designated target areas.",
-      url:"https://du-geomarketing.maps.arcgis.com/apps/instant/basic/index.html?appid=edd7496df515494e8b24b2001705fac8" },
-
-    { badge:"ArcGIS", title:"Office Wireless geoportal",
-      desc:"Identify and visualize high-potential SME POIs for Office Wireless acquisition campaigns.",
-      url:"https://du-geomarketing.maps.arcgis.com/apps/instant/basic/index.html?appid=487777765419480b924de4fc3c0e4e01" },
-
-    { badge:"ArcGIS", title:"Sharjah Prioritized Communities for Office Wireless geoportal",
-      desc:"Helps Sharjah sales teams prioritize high-potential communities for Office Wireless / FMS acquisition.",
-      url:"https://du-geomarketing.maps.arcgis.com/apps/instant/basic/index.html?appid=bf9e74ee269249e4af2eb57d7d93dca4" }
-  ],
-
-  // ── GLK team ─────────────────────────────────────────────────────
-  glk: [
-    { badge:"ArcGIS", title:"GLK Connected POIs geoportal",
-      desc:"Visibility into fiber-connected buildings with potential GLK POIs.",
-      url:"https://du-geomarketing.maps.arcgis.com/apps/instant/interactivelegend/index.html?appid=7f37388cbfa9412a8e9d8e6d791fbf0a" }
-  ],
-
-  // ── SHARED (Geomarketing internal) — added to the Geo apps of EVERY team ──
-  shared: [
-    { badge:"Dashboard", title:"Segment insights per community Dashboard",
-      desc:"Staging and testing environment for Geomarketing initiatives and enhancements.",
-      url:"https://du-geomarketing.maps.arcgis.com/apps/dashboards/c58b2d1040a6412d973840c245015a8a#" }
-  ]
-};
-
-// ╔════════════════════════════════════════════════════════════════╗
-// ║  END OF MONTHLY UPDATE AREA — do not edit below this line       ║
-// ╚════════════════════════════════════════════════════════════════╝
-
-// Builds the final link table from the sections above.
-// Which Power BI dashboards each team sees:
-//   Consumer → FNE
-//   SME      → SME KPI + FNE
-//   GLK      → GLK KPI + GLK POI Growth + FNE
-function pbiCard(item){ return { badge:"Power BI", title:item.title+" - "+REPORT_MONTH, desc:item.desc, url:item.url }; }
+// Links are loaded only from SharePoint list Geo_Portal (CONFIG.SP_PORTAL).
 function cloneCards(arr){
   return (arr||[]).map(function(x){ return { badge:x.badge||"", title:x.title||"", desc:x.desc||"", url:x.url||"" }; });
 }
-function blankData(){
+function emptyData(){
   return {
     v:1,
-    lastUpdate: LAST_UPDATE,
-    pbi:{
-      consumer:[ pbiCard(POWERBI.FNE_MONETIZATION) ],
-      sme:[ pbiCard(POWERBI.SME_KPI), pbiCard(POWERBI.FNE_MONETIZATION) ],
-      glk:[ pbiCard(POWERBI.GLK_KPI), pbiCard(POWERBI.GLK_POI_GROWTH), pbiCard(POWERBI.FNE_MONETIZATION) ]
-    },
-    geo:{
-      consumer: cloneCards(GEO_APPS.consumer),
-      sme: cloneCards(GEO_APPS.sme),
-      glk: cloneCards(GEO_APPS.glk)
-    },
-    shared: cloneCards(GEO_APPS.shared)
+    lastUpdate:"",
+    pbi:{ consumer:[], sme:[], glk:[] },
+    geo:{ consumer:[], sme:[], glk:[] },
+    shared:[]
   };
 }
 function normalize(d){
-  const base = blankData();
+  const base = emptyData();
   if(!d || typeof d!=="object") return base;
   ["consumer","sme","glk"].forEach(function(seg){
     if(d.pbi && Array.isArray(d.pbi[seg])) base.pbi[seg] = cloneCards(d.pbi[seg]);
@@ -860,7 +715,7 @@ function applyData(data){
     glk: (data.geo.glk||[]).concat(data.shared||[])
   };
 }
-applyData(blankData());
+applyData(emptyData());
 
 function normRole(r){ return String(r||"").trim().toLowerCase(); }
 // USER.role may hold several roles separated by " · " (multi-select Choice column in the list)
@@ -879,7 +734,7 @@ function esc(t){ return String(t||"").replace(/&/g,"&amp;").replace(/</g,"&lt;")
 function attr(t){ return esc(t).replace(/"/g,"&quot;"); }
 function cardHTML(item){
   const pending = !/^https?:\/\//i.test(item.url||"");
-  const upd = item.updated || (ACTIVE && ACTIVE.lastUpdate) || LAST_UPDATE;
+  const upd = item.updated || (ACTIVE && ACTIVE.lastUpdate) || "—";
   return '<a class="card'+(pending?' pending':'')+'" '+(pending ? 'href="#" onclick="return false"' : 'href="'+attr(item.url)+'" target="_blank" rel="noopener"')+'>'
        + '<div class="tag">'+esc(item.badge)+'</div><b>'+esc(item.title)+'</b>'
        + (item.desc ? '<p>'+esc(item.desc)+'</p>' : '')
@@ -1120,7 +975,7 @@ function segKeyFromList(val){
 }
 function rowsToData(rows){
   const settings = rows.filter(function(r){ return String(r.Title||"")==="__SETTINGS__"; })[0];
-  const data = blankData();
+  const data = emptyData();
   if(settings && settings.Last_Update_label) data.lastUpdate = String(settings.Last_Update_label).trim();
   const links = rows.filter(function(r){ return String(r.Title||"")!=="__SETTINGS__"; });
   links.sort(function(a,b){ return (Number(a.Sort_Order)||0)-(Number(b.Sort_Order)||0); });
@@ -1129,8 +984,10 @@ function rowsToData(rows){
     const seg = segKeyFromList(r.Segment);
     const section = String(r.Section||"");
     if(seg==="shared") data.shared.push(card);
-    else if(section==="Power BI" && data.pbi[seg]) data.pbi[seg].push(card);
-    else if(section==="Geo apps" && data.geo[seg]) data.geo[seg].push(card);
+    else if(section==="Power BI" && data.pbi[seg]){
+      if(!card.badge) card.badge = "Power BI";
+      data.pbi[seg].push(card);
+    } else if(section==="Geo apps" && data.geo[seg]) data.geo[seg].push(card);
   });
   return normalize(data);
 }
@@ -1140,7 +997,7 @@ function dataToRows(data){
   rows.push({
     Title:"__SETTINGS__", Segment:"Shared", Section:"Power BI",
     Badge_Label:"", Portal_Name:"", Portal_Description:"", Link_URL:"",
-    Sort_Order:0, Last_Update_label: data.lastUpdate||LAST_UPDATE
+    Sort_Order:0, Last_Update_label: data.lastUpdate||""
   });
   function pushRow(segLabel, section, card){
     rows.push({
@@ -1184,15 +1041,21 @@ function loadStoredLinks(cb){
   }
   const url = portalListUrl("/items?$select="+PORTAL_SELECT+"&$orderby=Sort_Order asc&$top=500&_="+Date.now());
   spGet(url, function(err, data){
-    if(err){ cb(); return; }
+    if(err){
+      flash("Could not load Geo_Portal: "+err.message);
+      cb();
+      return;
+    }
     const rows = (data.d && data.d.results) || [];
     if(rows.length){
       const stamp = JSON.stringify(rows);
-      if(stamp !== LINKS_STAMP){
-        applyData(rowsToData(rows));
-        LINKS_SAVED = true;
-        LINKS_STAMP = stamp;
-      }
+      const parsed = rowsToData(rows);
+      applyData(parsed);
+      LINKS_SAVED = rows.some(function(r){ return String(r.Title||"")!=="__SETTINGS__"; });
+      if(stamp !== LINKS_STAMP) LINKS_STAMP = stamp;
+    } else {
+      applyData(emptyData());
+      LINKS_SAVED = false;
     }
     cb();
   });
@@ -1294,10 +1157,10 @@ function groupHTML(title, hint, kind, seg, cards){
 }
 function openEditor(){
   if(!isAdmin()) return;
-  const d = ACTIVE || blankData();
+  const d = ACTIVE || emptyData();
   let html = "";
   if(!LINKS_SAVED){
-    html += '<p class="ehint banner">These links are from the HTML file. Click <b>Save</b> once to copy them into the <b>Geo_Portal</b> SharePoint list. After that, edit only here.</p>';
+    html += '<p class="ehint banner">No links in <b>Geo_Portal</b> yet. Add rows in Edit links and Save, or enter them directly in the SharePoint list.</p>';
   }
   html += '<div class="editmeta"><label>Last update<span>Shown on every card, e.g. Sep 2026</span></label><input id="editUpdated" value="'+attr(d.lastUpdate)+'"></div>';
   ["consumer","sme","glk"].forEach(function(seg){
@@ -1318,7 +1181,7 @@ function openEditor(){
   document.getElementById("stage").classList.add("editing");
 }
 function readEditor(){
-  const data = { v:1, lastUpdate:(document.getElementById("editUpdated").value||"").trim() || LAST_UPDATE, pbi:{consumer:[],sme:[],glk:[]}, geo:{consumer:[],sme:[],glk:[]}, shared:[] };
+  const data = { v:1, lastUpdate:(document.getElementById("editUpdated").value||"").trim(), pbi:{consumer:[],sme:[],glk:[]}, geo:{consumer:[],sme:[],glk:[]}, shared:[] };
   document.querySelectorAll("#editBody .erow").forEach(function(row){
     const card = {
       badge: row.querySelector(".f-badge").value.trim(),
